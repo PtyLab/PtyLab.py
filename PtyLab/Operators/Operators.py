@@ -259,8 +259,9 @@ def propagate_ASP(
             Defaults to None.
 
         fftflag (bool, optional):
-            If True, apply centered Fourier transforms internally and
-            shift the transfer function accordingly.
+            If True, use ordinary FFT/IFFT ordering and shift the centered
+            transfer function to match. If False, use centered Fourier
+            transforms with the centered transfer function.
             Defaults to True.
 
     Returns:
@@ -1025,8 +1026,9 @@ def __aspw_transfer_function(z, wavelength, N, L, on_gpu=False, bandlimit=True):
             Defaults to False.
 
         bandlimit (bool, optional):
-            If True, apply the sampling-related band-limiting conditions
-            used by the angular-spectrum propagation model.
+            If True, apply the sampling-related circular frequency cutoff.
+            If False, bypass that cutoff; evanescent components remain
+            excluded. Disabling the cutoff can introduce aliasing.
             Defaults to True.
 
     Returns:
@@ -1042,7 +1044,7 @@ def __aspw_transfer_function(z, wavelength, N, L, on_gpu=False, bandlimit=True):
 
     a_z = abs(z)
     k = 2 * np.pi / wavelength
-    X = xp.arange(-N / 2, N / 2) / L
+    X = xp.fft.fftshift(xp.fft.fftfreq(N, d=L / N))
     Fx, Fy = xp.meshgrid(X, X)
     f_max = L / (wavelength * xp.sqrt(L**2 + 4 * a_z**2))
     # note: see the paper above if you are not sure what this bandlimit has to do here
@@ -1050,17 +1052,16 @@ def __aspw_transfer_function(z, wavelength, N, L, on_gpu=False, bandlimit=True):
     W = xp.array(circ(Fx, Fy, 2 * f_max))
     # note: accounts for circular symmetry of transfer function and imposes bandlimit to avoid sampling issues
     exponent = 1 - (Fx * wavelength) ** 2 - (Fy * wavelength) ** 2
-    # take out stuff that cannot exist
+    # Retain propagating components; evanescent decay is not modeled.
     mask = exponent > 0
-    if not bandlimit:
-        mask = 0 * mask + 1
     # put the out of range values to 0 so the square root can be taken
     exponent = xp.clip(exponent, 0, xp.inf)
     H = xp.array(mask * complexexp(k * a_z * xp.sqrt(exponent)))
     if z < 0:
         H = H.conj()
-    phase_exp = H * W
-    return phase_exp
+    if bandlimit:
+        H = H * W
+    return H
 
 
 def complexexp(angle):
@@ -1469,9 +1470,8 @@ def __make_transferfunction_ASP(
 
         Np (int):
             Number of pixels along each side of the square propagation
-            grid. Use an even value because the underlying kernel's
-            frequency coordinates are inconsistent with FFT bins for
-            odd-sized grids.
+            grid. Frequency coordinates match FFT bins for both odd
+            and even grid sizes.
 
         zo (float):
             Propagation distance in meters.
@@ -1586,8 +1586,7 @@ def aspw_cached(u, z, wavelength, L):
 
         Band limiting removes spatial frequencies, so backward
         propagation does not generally recover the original field.
-        Use even-sized grids because the underlying kernel currently
-        uses frequency coordinates inconsistent with FFT bins for odd N.
+        Frequency coordinates match FFT bins for odd and even grids.
 
     Examples:
         >>> u = np.ones((64, 64), dtype=complex)
@@ -1646,9 +1645,8 @@ def __make_transferfunction_polychrome_ASP(
 
         Np (int):
             Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying kernel's
-            frequency coordinates are inconsistent with FFT bins for
-            odd-sized grids.
+            grid. Frequency coordinates match FFT bins for both odd
+            and even grid sizes.
 
         zo (float):
             Propagation distance in meters, shared by all wavelengths.

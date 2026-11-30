@@ -7,6 +7,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 from PtyLab.Operators.Operators import (
     aspw,
     fresnelPropagator,
+    propagate_ASP,
     propagate_fraunhofer,
     propagate_fresnel,
     scaledASP,
@@ -102,3 +103,79 @@ def test_fresnel_gaussian_matches_finite_distance_intensity(size):
     intensity /= intensity.max()
     error = np.linalg.norm(intensity - expected) / np.linalg.norm(expected)
     assert error < 1e-10, f"Relative Gaussian intensity error={error:.6g}"
+
+
+@pytest.mark.parametrize("size", [63, 64], ids=["odd", "even"])
+def test_asp_plane_wave_has_expected_propagation_phase(size):
+    """An in-band plane wave retains amplitude and acquires its analytical phase."""
+    wavelength, distance, pitch = 532e-9, 1e-3, 4e-6
+    coordinates = np.arange(size) - size // 2
+    y, x = np.meshgrid(coordinates, coordinates, indexing="ij")
+    field = np.exp(2j * np.pi * (3 * x - 2 * y) / size)
+    length = size * pitch
+    phase = 2 * np.pi * distance / wavelength * np.sqrt(
+        1 - (wavelength * 3 / length)**2 - (wavelength * -2 / length)**2
+    )
+    reconstruction = SimpleNamespace(
+        esw=field, nlambda=1, nosm=1, npsm=1, Np=size,
+        zo=distance, wavelength=wavelength, Lp=length,
+    )
+    # Both FFT paths and the conjugated backward kernel must give the same physics.
+    for fftflag in (False, True):
+        for inverse in (False, True):
+            _, actual = propagate_ASP(
+                field, SimpleNamespace(fftshiftSwitch=False), reconstruction,
+                inverse=inverse, fftflag=fftflag,
+            )
+            expected = field * np.exp((-1j if inverse else 1j) * phase)
+            # The cached transfer function is complex64.
+            assert_allclose(actual.squeeze(), expected, rtol=2e-6, atol=0)
+
+
+def test_asp_gaussian_matches_paraxial_intensity():
+    """A well-contained paraxial Gaussian broadens with the analytical profile.
+
+    At 2 cm the propagated 1/e^2 intensity radius is about 94 um, well
+    inside the 512 um half-window. The 40 um input waist spans 10 pixels,
+    and the sampling cutoff removes negligible beam content. ASP retains
+    the input pixel spacing. No padding or fitted normalization is used.
+    """
+    size, pitch, wavelength, distance, waist = 256, 4e-6, 532e-9, 0.02, 40e-6
+    coordinates = (np.arange(size) - size // 2) * pitch
+    x, y = np.meshgrid(coordinates, coordinates)
+    radius_squared = x**2 + y**2
+    field = np.exp(-radius_squared / waist**2).astype(complex)
+    rayleigh_range = np.pi * waist**2 / wavelength
+    width = waist * np.sqrt(1 + (distance / rayleigh_range)**2)
+    expected = (waist / width)**2 * np.exp(-2 * radius_squared / width**2)
+    reconstruction = SimpleNamespace(
+        esw=field, nlambda=1, nosm=1, npsm=1, Np=size,
+        zo=distance, wavelength=wavelength, Lp=size * pitch,
+    )
+    _, output = propagate_ASP(
+        field, SimpleNamespace(fftshiftSwitch=False), reconstruction
+    )
+    intensity = np.abs(output.squeeze())**2
+    error = np.linalg.norm(intensity - expected) / np.linalg.norm(expected)
+    # The reference is paraxial, whereas ASP uses the exact longitudinal
+    # wavevector; allow that small physical difference and complex64 rounding.
+    assert error < 1e-4, f"Relative Gaussian intensity error={error:.6g}"
+
+
+def test_aspw_bandlimit_controls_sampling_cutoff():
+    """A propagating plane wave outside the sampling cutoff is optional to retain."""
+    size, pitch, wavelength, distance = 64, 4e-6, 532e-9, 0.02
+    length = size * pitch
+    coordinates = np.arange(size) - size // 2
+    _, x = np.meshgrid(coordinates, coordinates, indexing="ij")
+    # Five cycles across the window: f=19531/m, above the sampling cutoff
+    # (~12030/m), but well below the propagating-wave limit 1/wavelength.
+    frequency = 5 / length
+    field = np.exp(2j * np.pi * 5 * x / size)
+    phase = 2 * np.pi * distance / wavelength * np.sqrt(
+        1 - (wavelength * frequency)**2
+    )
+    limited, _ = aspw(field, distance, wavelength, length, bandlimit=True)
+    unlimited, _ = aspw(field, distance, wavelength, length, bandlimit=False)
+    assert_allclose(limited, 0, atol=1e-12)
+    assert_allclose(unlimited, field * np.exp(1j * phase), rtol=1e-9, atol=0)
