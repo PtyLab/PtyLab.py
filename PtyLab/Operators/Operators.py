@@ -464,7 +464,7 @@ def propagate_scaledASP(
     fields, params: Params, reconstruction: Reconstruction, inverse=False, z=None
 ):
     r"""
-    Propagate a field using the scaled angular spectrum method.
+    Propagate a field using scaled Fresnel (paraxial) propagation.
 
     $$
     u_{out} = F^{-1}[Q_2 F(Q_1 u)].
@@ -477,6 +477,11 @@ def propagate_scaledASP(
     The propagation uses two phase factors to account for different
     sampling intervals in the object and detector planes. If ``z`` is not
     provided, ``reconstruction.zo`` is used as the propagation distance.
+
+    Despite the API name, this method uses the Fresnel approximation, not
+    the exact square-root angular-spectrum phase used by ``propagate_ASP``.
+    It omits the output-plane quadratic phase, which is unnecessary for
+    detector intensity but matters when interpreting the complex field.
 
     This propagator supports single-wavelength reconstruction only and
     requires ``params.fftshiftSwitch`` to be False.
@@ -1141,7 +1146,10 @@ def scaledASP(u, z, wavelength, dx, dq, bandlimit=True, exactSolution=False):
 
         exactSolution (bool, optional):
             Include the output-plane quadratic phase factor ``Q3`` and
-            return it as a fourth tuple element. Defaults to False.
+            return it as a fourth tuple element. Both settings use the
+            Fresnel (paraxial) approximation; True does not enable exact
+            nonparaxial propagation. This phase is unnecessary when only
+            output intensity is required. Defaults to False.
 
     Returns:
         tuple:
@@ -1164,11 +1172,11 @@ def scaledASP(u, z, wavelength, dx, dq, bandlimit=True, exactSolution=False):
     # assume square grid
     N = u.shape[-1]
     # source plane coordinates
-    x1 = np.arange(-N // 2, N // 2) * dx
+    x1 = (np.arange(N) - N // 2) * dx
     X1, Y1 = np.meshgrid(x1, x1)
     r1sq = X1**2 + Y1**2
     # spatial frequencies(of source plane)
-    f = np.arange(-N // 2, N // 2) / (N * dx)
+    f = np.fft.fftshift(np.fft.fftfreq(N, d=dx))
     FX, FY = np.meshgrid(f, f)
     fsq = FX**2 + FY**2
     # scaling parameter
@@ -1190,7 +1198,7 @@ def scaledASP(u, z, wavelength, dx, dq, bandlimit=True, exactSolution=False):
 
     if exactSolution:  # if only intensities matter, leave it out
         # observation plane coordinates
-        x2 = np.arange(-N // 2, N // 2) * dq
+        x2 = (np.arange(N) - N // 2) * dq
         X2, Y2 = np.meshgrid(x2, x2)
         r2sq = X2**2 + Y2**2
         Q3 = np.exp(1.0j * k / 2 * (m - 1) / (m * z) * r2sq)
@@ -1769,8 +1777,7 @@ def __make_transferfunction_scaledASP(
 
         Np (int):
             Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying scaled
-            propagator has an odd-grid coordinate inconsistency.
+            grid. Both odd and even grid sizes use centered FFT coordinates.
 
         zo (float):
             Nonzero propagation distance in meters.
@@ -1804,10 +1811,6 @@ def __make_transferfunction_scaledASP(
         Results are cached using all arguments as the key. Treat the
         returned arrays as read-only to avoid changing cached results.
 
-        The current nested loops overwrite the probe-mode count with
-        a loop index. For multiple object modes, some mode factors can
-        remain incorrectly initialized to ones. This limitation must
-        be resolved before relying on those configurations.
     """
     if fftshiftSwitch:
         raise ValueError(
@@ -1820,10 +1823,11 @@ def __make_transferfunction_scaledASP(
     dummy = np.ones((1, nosm, npsm, 1, Np, Np), dtype="complex64")
     _Q1 = np.ones_like(dummy)
     _Q2 = np.ones_like(dummy)
-    for nosm in range(nosm):
-        for npsm in range(npsm):
-            _, _Q1[0, nosm, npsm, 0, ...], _Q2[0, nosm, npsm, 0, ...] = scaledASP(
-                dummy[0, nosm, npsm, 0, :, :], zo, wavelength, dxo, dxd
+    for object_mode in range(nosm):
+        for probe_mode in range(npsm):
+            mode = (0, object_mode, probe_mode, 0)
+            _, _Q1[mode], _Q2[mode] = scaledASP(
+                dummy[mode], zo, wavelength, dxo, dxd
             )
 
     if gpuSwitch:
@@ -1873,8 +1877,7 @@ def __make_transferfunction_scaledPolychromeASP(
 
         Np (int):
             Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying scaled
-            propagator has an odd-grid coordinate inconsistency.
+            grid. Both odd and even grid sizes use centered FFT coordinates.
 
         spectralDensity_as_tuple (tuple[float, ...]):
             Positive wavelengths in meters, ordered to match the field's
@@ -1910,10 +1913,6 @@ def __make_transferfunction_scaledPolychromeASP(
         Results are cached using all arguments as the key. Treat the
         returned arrays as read-only to avoid modifying cached results.
         The underlying single-wavelength factors are cached separately.
-
-        This helper inherits the mode-loop bug in
-        ``__make_transferfunction_scaledASP``: for multiple object modes,
-        some factors can remain incorrectly initialized to ones.
 
         This function constructs factors only. It does not propagate
         fields, combine wavelength channels, or apply spectral weights.
