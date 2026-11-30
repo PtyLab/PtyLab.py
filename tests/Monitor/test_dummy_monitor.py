@@ -27,7 +27,7 @@ def engine_monitor_hooks():
         {
             name
             for f in ENGINES_DIR.rglob("*.py")
-            for name in pattern.findall(f.read_text())
+            for name in pattern.findall(f.read_text(encoding="utf-8"))
         }
     )
 
