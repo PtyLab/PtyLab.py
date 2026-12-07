@@ -14,11 +14,20 @@ def complex_object():
 def test_grad_tv_matches_divergence(complex_object):
     epsilon = 1e-2
     gradient = np.gradient(complex_object, axis=(4, 5))
-    norm = (gradient[0] + gradient[1]) ** 2
+    norm = abs(gradient[0]) ** 2 + abs(gradient[1]) ** 2
     temp = [gradient[0] / np.sqrt(norm + epsilon), gradient[1] / np.sqrt(norm + epsilon)]
     TV_update = divergence(temp)
     TV_update_2 = grad_TV(complex_object, epsilon)
     assert_allclose(TV_update, TV_update_2)
+
+
+def test_grad_tv_follows_global_phase_and_mirroring(complex_object):
+    expected = grad_TV(complex_object)
+
+    # The global phase of a ptychographic object is arbitrary.
+    assert_allclose(grad_TV(1j * complex_object), 1j * expected)
+    # Both gradient directions must be treated alike, whatever their sign.
+    assert_allclose(grad_TV(complex_object[..., ::-1]), expected[..., ::-1])
 
 
 def test_tv_matches_reference(complex_object):
