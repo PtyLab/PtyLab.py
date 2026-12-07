@@ -162,7 +162,8 @@ def metric_at(
                 xp.squeeze(OE_ff),
                 z=float(z),
                 wavelength=float(wavelength),
-                L=dx * object_estimate.shape[-1],
+                # width of the field actually propagated (the crop if savemem)
+                L=dx * OE_ff.shape[-1],
                 bandlimit=False,
                 is_FT=True,
             )[0][sy, sx]
