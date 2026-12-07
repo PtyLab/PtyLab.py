@@ -160,24 +160,6 @@ class zPIE(BaseEngine):
     def DoF(self, value):
         self._DoF = value
 
-    @property
-    def zMomentun(self):
-        warnings.warn(
-            "`zPIE.zMomentun` is deprecated, use `zMomentum`.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.zMomentum
-
-    @zMomentun.setter
-    def zMomentun(self, value):
-        warnings.warn(
-            "`zPIE.zMomentun` is deprecated, use `zMomentum`.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.zMomentum = value
-
     def show_defocus(self, viewer=None, scanrange_times_dof=1000, N_points=10):
         r"""
         Visualize a defocus stack of the reconstructed object.
