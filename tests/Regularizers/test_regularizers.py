@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 from numpy.testing import assert_allclose
-from PtyLab.Regularizers import TV, divergence, grad_TV
+from PtyLab.Regularizers import TV, grad_TV, metric_at
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def test_grad_tv_matches_divergence(complex_object):
     gradient = np.gradient(complex_object, axis=(4, 5))
     norm = abs(gradient[0]) ** 2 + abs(gradient[1]) ** 2
     temp = [gradient[0] / np.sqrt(norm + epsilon), gradient[1] / np.sqrt(norm + epsilon)]
-    TV_update = divergence(temp)
+    TV_update = np.gradient(temp[0], axis=4) + np.gradient(temp[1], axis=5)
     TV_update_2 = grad_TV(complex_object, epsilon)
     assert_allclose(TV_update, TV_update_2)
 
@@ -41,3 +41,23 @@ def test_tv_matches_reference(complex_object):
     expected = np.sum(np.sqrt(abs(grad_x) ** 2 + abs(grad_y) ** 2 + aleph))
 
     assert_allclose(TV(complex_object, aleph), expected)
+
+
+def test_metric_at():
+    # A compact blob well inside the ROI.
+    N, dx, wavelength = 256, 1e-6, 500e-9
+    y, x = np.mgrid[-N // 2 : N // 2, -N // 2 : N // 2] * dx
+    obj = np.exp(-(x**2 + y**2) / (2 * (4e-6) ** 2)).astype(complex)
+    args = (obj, np.array([-2e-5, 0.0, 2e-5]), dx, wavelength)
+    ss = (slice(80, 176), slice(80, 176))
+
+    # A callable metric (incl. the default, TV) used to raise AttributeError.
+    assert_allclose(metric_at(*args, metric=TV), metric_at(*args, metric="TV"))
+    assert_allclose(metric_at(*args), metric_at(*args, metric="TV"))
+
+    # Propagating only the crop (savemem) must give the same field as
+    # propagating everything and cropping after.
+    kw = dict(ss=ss, return_propagated=True, average_by_power=False)
+    _, cropped_first = metric_at(*args, savemem=True, **kw)
+    _, full = metric_at(*args, savemem=False, **kw)
+    assert_allclose(cropped_first, full, atol=1e-10 * abs(full).max())
