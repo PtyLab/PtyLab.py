@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 from numpy.testing import assert_allclose
-from PtyLab.Regularizers import TV, divergence, grad_TV
+from PtyLab.Regularizers import TV, grad_TV
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def test_grad_tv_matches_divergence(complex_object):
     gradient = np.gradient(complex_object, axis=(4, 5))
     norm = abs(gradient[0]) ** 2 + abs(gradient[1]) ** 2
     temp = [gradient[0] / np.sqrt(norm + epsilon), gradient[1] / np.sqrt(norm + epsilon)]
-    TV_update = divergence(temp)
+    TV_update = np.gradient(temp[0], axis=4) + np.gradient(temp[1], axis=5)
     TV_update_2 = grad_TV(complex_object, epsilon)
     assert_allclose(TV_update, TV_update_2)
 

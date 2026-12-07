@@ -1,8 +1,9 @@
+from typing import List, Tuple, Union
+
 import numpy as np
-from typing import List, Union, Tuple
 
 from PtyLab.Operators.Operators import aspw
-from PtyLab.utils.gpuUtils import getArrayModule, isGpuArray, asNumpyArray
+from PtyLab.utils.gpuUtils import asNumpyArray, getArrayModule, isGpuArray
 from PtyLab.utils.utils import fft2c
 
 
@@ -83,7 +84,7 @@ def metric_at(
     return_propagated=False,
     average_by_power=True,
     metric: str = TV,
-        savemem=True,
+    savemem=True,
 ) -> Union[Tuple[np.ndarray, np.ndarray], np.ndarray]:
     """
     Return the value of a metric function over a range of distances given by dz.
@@ -143,7 +144,7 @@ def metric_at(
     if isGpuArray(dz):
         dz = dz.get()
 
-    OE_ff = fft2c(object_estimate[...,sy1,sx1])
+    OE_ff = fft2c(object_estimate[..., sy1, sx1])
     if intensity_only:
         op = lambda x: abs(x).real ** 2
     else:
@@ -176,32 +177,27 @@ def metric_at(
         return np.array(scores)
 
 
-def divergence(f):
+def grad_TV(field, epsilon=1e-2):
     """
-    Calculate the divergence of a vector field.
+    Calculate the total-variation update of a field.
+
+    Returns ``div(grad(field) / sqrt(|grad(field)|^2 + epsilon))`` over the last
+    two axes, i.e. the negative gradient of the smoothed TV norm.
 
     Parameters
     ----------
-    f
+    field: np.ndarray
+        Field to regularize. The last two axes are taken as (y, x).
+    epsilon: float
+        Small constant that smooths the TV norm and avoids dividing by zero.
 
     Returns
     -------
-
+    TV update with the same shape as ``field``.
     """
-    xp = getArrayModule(f[0])
-    return xp.gradient(f[0], axis=(4, 5))[0] + xp.gradient(f[1], axis=(4, 5))[1]
-
-def divergence_new(f):
-    xp = getArrayModule(f[0])
-    grad_y = xp.gradient(f[0], axis=-2)
-    grad_x = xp.gradient(f[1], axis=-1)
-    return grad_y + grad_x
-
-
-def grad_TV(field, epsilon=1e-2):
     xp = getArrayModule(field)
-    gradient = xp.array(xp.gradient(field, axis=(-2,-1)))
-    norm = xp.sqrt(xp.sum(abs(gradient)**2, axis=0)+epsilon)
+    gradient = xp.array(xp.gradient(field, axis=(-2, -1)))
+    norm = xp.sqrt(xp.sum(abs(gradient) ** 2, axis=0) + epsilon)
     gradient /= norm
-    TV_update = divergence_new(gradient)
-    return TV_update
+    # divergence of the normalized gradient: d/dy of the y-component + d/dx of x
+    return xp.gradient(gradient[0], axis=-2) + xp.gradient(gradient[1], axis=-1)
