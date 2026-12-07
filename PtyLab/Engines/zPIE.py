@@ -1,27 +1,19 @@
-import numpy as np
-from matplotlib import pyplot as plt
-from tqdm.auto import trange  # widget bar in Jupyter, text bar in a terminal
-
-try:
-    import cupy as cp
-except ImportError:
-    # print("Cupy not available, will not be able to run GPU based computation")
-    # Still define the name, we'll take care of it later but in this way it's still possible
-    # to see that gPIE exists for example.
-    cp = None
-
 import logging
 import sys
+import warnings
+
+import numpy as np
+from tqdm.auto import trange  # widget bar in Jupyter, text bar in a terminal
 
 from PtyLab.Engines.BaseEngine import BaseEngine
+from PtyLab.Engines.ePIE import ePIE
 from PtyLab.ExperimentalData.ExperimentalData import ExperimentalData
 from PtyLab.Monitor.Monitor import Monitor
 from PtyLab.Operators.Operators import aspw
 from PtyLab.Params.Params import Params
-
-# PtyLab imports
 from PtyLab.Reconstruction.Reconstruction import Reconstruction
-from PtyLab.utils.gpuUtils import asNumpyArray, getArrayModule
+from PtyLab.Regularizers import TV
+from PtyLab.utils.gpuUtils import getArrayModule
 
 
 class zPIE(BaseEngine):
@@ -89,7 +81,7 @@ class zPIE(BaseEngine):
     - `zPIEfriction`: momentum retention factor for axial refinement.
     - `focusObject`: if `True`, evaluate the focus metric on the object;
       otherwise evaluate it on the probe.
-    - `zMomentun`: accumulated axial momentum.
+    - `zMomentum`: accumulated axial momentum.
 
     [^loetgering2020]: L. Loetgering, M. Du, K. S. E. Eikema, and S. Witte,
         "zPIE: an autofocusing algorithm for ptychography,"
@@ -128,8 +120,10 @@ class zPIE(BaseEngine):
         - `numIterations = 50`:
         Number of reconstruction iterations.
 
-        - `DoF = reconstruction.DoF`:
-        Depth-of-field scale used to define the axial search interval.
+        - `DoF = None`:
+        Half-width of the axial search interval. `None` uses
+        `reconstruction.DoF` at the current `zo`, recomputed every iteration;
+        set a number to fix it.
 
         - `zPIEgradientStepSize = 100`:
         Scaling factor applied to the axial feedback term when updating the
@@ -142,7 +136,7 @@ class zPIE(BaseEngine):
         If `True`, evaluate the axial focus metric on the reconstructed object.
         If `False`, evaluate it on the reconstructed probe.
 
-        - `zMomentun = 0`:
+        - `zMomentum = 0`:
         Initial accumulated axial momentum used for iterative z refinement.
 
         These values can be modified after creating the zPIE engine and before
@@ -151,11 +145,20 @@ class zPIE(BaseEngine):
         self.betaProbe = 0.25
         self.betaObject = 0.25
         self.numIterations = 50
-        self.DoF = self.reconstruction.DoF
+        self.DoF = None  # follow reconstruction.DoF, see the DoF property
         self.zPIEgradientStepSize = 100  # gradient step size for axial position correction (typical range [1, 100])
         self.zPIEfriction = 0.7
         self.focusObject = True
-        self.zMomentun = 0
+        self.zMomentum = 0
+
+    @property
+    def DoF(self):
+        """Half-width of the axial search interval (defaults to reconstruction.DoF)."""
+        return self.reconstruction.DoF if self._DoF is None else self._DoF
+
+    @DoF.setter
+    def DoF(self, value):
+        self._DoF = value
 
     def show_defocus(self, viewer=None, scanrange_times_dof=1000, N_points=10):
         r"""
@@ -322,6 +325,13 @@ class zPIE(BaseEngine):
         self.changeOptimizable(reconstruction)
         self._prepareReconstruction()
 
+        if self.params.TV_autofocus:
+            warnings.warn(
+                "params.TV_autofocus is ignored by zPIE, which updates zo itself; "
+                "running both would move zo twice per iteration.",
+                stacklevel=2,
+            )
+
         ###################################### actual reconstruction zPIE_engine #######################################
 
         xp = getArrayModule(self.reconstruction.object)
@@ -346,7 +356,6 @@ class zPIE(BaseEngine):
         for loop in self.pbar:
             # set position order
             self.setPositionOrder()
-            imProps = []
 
             # get positions
             if loop == 0:
@@ -360,7 +369,6 @@ class zPIE(BaseEngine):
                 merit = []
                 # todo, mixed states implementation, check if more need to be put on GPU to speed up
                 for k in np.arange(len(dz)):
-                    imProp = None
                     if self.focusObject:
                         roi = slice(
                             self.reconstruction.No // 2 - n // 2,
@@ -396,18 +404,9 @@ class zPIE(BaseEngine):
                                 self.reconstruction.Lp,
                                 is_FT=False,
                             )
-                    imProps.append(asNumpyArray(imProp))
-                    # TV approach
-                    aleph = 1e-2
-                    gradx = xp.roll(imProp, -1, axis=-1) - xp.roll(imProp, 1, axis=-1)
-                    grady = xp.roll(imProp, -1, axis=-2) - xp.roll(imProp, 1, axis=-2)
-                    merit.append(
-                        xp.sum(xp.sqrt(abs(gradx) ** 2 + abs(grady) ** 2 + aleph))
-                    )
-                    # take a tiny break, we may overask the GPU
-                    # yield 0, 0
+                    merit.append(TV(imProp, aleph=1e-2))
 
-                merit = asNumpyArray(xp.array(merit))
+                merit = np.array(merit)
                 if not hasattr(self.reconstruction, "TV_history"):
                     self.reconstruction.TV_history = []
 
@@ -417,19 +416,11 @@ class zPIE(BaseEngine):
                 )  # at optimal z, feedback term becomes 0
 
                 self.logger.debug("Step size: %s", feedback)
-                self.zMomentun = (
-                    self.zPIEfriction * self.zMomentun
+                self.zMomentum = (
+                    self.zPIEfriction * self.zMomentum
                     + self.zPIEgradientStepSize * feedback
                 )
-                zNew = self.reconstruction.zo + self.zMomentun
-
-            self.reconstruction.zHistory.append(self.reconstruction.zo)
-
-            # print updated z
-            self.pbar.set_description(
-                "zPIE: update z = %.3f mm (dz = %.1f um)"
-                % (self.reconstruction.zo * 1e3, self.zMomentun * 1e6)
-            )
+                zNew = self.reconstruction.zo + self.zMomentum
 
             # reset coordinates: the zo setter also rescales dxp = wavelength * zo / Ld, and the
             # positions follow from dxp; with ASP the sampling does not depend on z, so keep it
@@ -437,11 +428,15 @@ class zPIE(BaseEngine):
             self.reconstruction.zo = zNew
             if self.params.propagatorType == "ASP":
                 self.reconstruction.dxp = dxp
-            ##################################################################################################################
+
+            # record and print the z used for this iteration's object/probe updates
+            self.reconstruction.zHistory.append(self.reconstruction.zo)
+            self.pbar.set_description(
+                "zPIE: update z = %.3f mm (dz = %.1f um)"
+                % (self.reconstruction.zo * 1e3, self.zMomentum * 1e6)
+            )
 
             for positionLoop, positionIndex in enumerate(self.positionIndices):
-                # print('Starting normal reconstruction loop')
-                ### patch1 ###
                 # get object patch
                 row, col = self.reconstruction.positions[positionIndex]
                 sy = slice(row, row + self.reconstruction.Np)
@@ -465,15 +460,12 @@ class zPIE(BaseEngine):
 
                 # probe update
                 self.reconstruction.probe = self.probeUpdate(objectPatch, DELTA)
-            # yield positionLoop, positionIndex
 
             # get error metric
             self.getErrorMetrics()
 
             # apply Constraints
             self.applyConstraints(loop)
-            # display it
-            # self.showReconstruction(loop)
 
             # kept for `reconstruction.make_alignment_plot()`; the first iteration has no merit yet
             self.zNew = zNew
@@ -482,48 +474,6 @@ class zPIE(BaseEngine):
                 self.reconstruction.merit = merit
                 self.reconstruction.dz = dz
 
-            # show reconstruction
-            if False:
-                if loop == 0:
-                    figure, axes = plt.subplots(
-                        1, 3, num=666, squeeze=True, clear=True, figsize=(5, 5)
-                    )
-                    ax = axes[0]
-                    ax_score = axes[1]
-                    ax.set_title("Estimated distance (object-camera)")
-                    ax.set_xlabel("iteration")
-                    ax.set_ylabel("estimated z (mm)")
-                    ax.set_xscale("symlog")
-
-                    ax_score.set_title("TV score")
-                    ax_score.set_xlabel("Distance [um]")
-                    ax_score.set_ylabel("TV")
-                    (score_line,) = ax_score.plot(dz * 1e6, merit)
-                    (line,) = ax.plot(0, zNew, "o-")
-                    plt.tight_layout()
-                    plt.show(block=False)
-
-                elif np.mod(loop, self.monitor.figureUpdateFrequency) == 0:
-                    idx = np.linspace(
-                        0,
-                        np.log10(len(self.reconstruction.zHistory) - 1),
-                        np.minimum(len(self.reconstruction.zHistory), 100),
-                    )
-                    idx = np.rint(10**idx).astype("int")
-
-                    line.set_xdata(idx)
-                    line.set_ydata(np.array(self.reconstruction.zHistory)[idx] * 1e3)
-
-                    score_line.set_ydata(merit)
-                    ax_score.set_ylim(merit.min() - 1, merit.max() + 1)
-                    ax.set_xlim(0, np.max(idx))
-                    ax.set_ylim(
-                        np.min(self.reconstruction.zHistory) * 1e3,
-                        np.max(self.reconstruction.zHistory) * 1e3,
-                    )
-
-                    figure.canvas.draw()
-                    figure.canvas.flush_events()
             self.showReconstruction(loop)
 
         if self.params.gpuFlag:
@@ -531,42 +481,15 @@ class zPIE(BaseEngine):
             self._move_data_to_cpu()
             self.params.gpuFlag = 0
 
-    def objectPatchUpdate(self, objectPatch: np.ndarray, DELTA: np.ndarray):
-        """
-        Update the object patch using the standard ePIE object-update rule.
+    def applyConstraints(self, loop):
+        """Apply the shared constraints, except TV autofocus (zPIE sets zo itself)."""
+        tv_autofocus = self.params.TV_autofocus
+        self.params.TV_autofocus = False
+        try:
+            super().applyConstraints(loop)
+        finally:
+            self.params.TV_autofocus = tv_autofocus
 
-        This implementation is identical to `ePIE.objectPatchUpdate()`.
-
-        See Also:
-            `ePIE.objectPatchUpdate`
-                Standard ePIE object update.
-        """
-        # find out which array module to use, numpy or cupy (or other...)
-        xp = getArrayModule(objectPatch)
-
-        frac = self.reconstruction.probe.conj() / xp.max(
-            xp.sum(xp.abs(self.reconstruction.probe) ** 2, axis=(0, 1, 2, 3))
-        )
-        return objectPatch + self.betaObject * xp.sum(
-            frac * DELTA, axis=(0, 2, 3), keepdims=True
-        )
-
-    def probeUpdate(self, objectPatch: np.ndarray, DELTA: np.ndarray):
-        """
-        Update the probe using the standard ePIE probe-update rule.
-
-        This implementation is identical to `ePIE.probeUpdate()`.
-
-        See Also:
-            `ePIE.probeUpdate`
-                Standard ePIE probe update.
-        """
-        # find out which array module to use, numpy or cupy (or other...)
-        xp = getArrayModule(objectPatch)
-        frac = objectPatch.conj() / xp.max(
-            xp.sum(xp.abs(objectPatch) ** 2, axis=(0, 1, 2, 3))
-        )
-        r = self.reconstruction.probe + self.betaProbe * xp.sum(
-            frac * DELTA, axis=(0, 1, 3), keepdims=True
-        )
-        return r
+    # the object and probe updates are plain ePIE
+    objectPatchUpdate = ePIE.objectPatchUpdate
+    probeUpdate = ePIE.probeUpdate
