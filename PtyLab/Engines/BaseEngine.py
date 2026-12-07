@@ -2642,19 +2642,6 @@ class BaseEngine(object):
                 Engine-specific object update with the additional TV
                 regularization term.
         """
-
-        # xp = getArrayModule(objectPatch)
-        # frac = self.reconstruction.probe.conj() / xp.max(
-        #    xp.sum(xp.abs(self.reconstruction.probe) ** 2, axis=(0, 1, 2, 3))
-        # )
-
-        # gradient = xp.gradient(objectPatch, axis=(4, 5))
-        #
-        # # norm = xp.abs(gradient[0] + gradient[1]) ** 2
-        # norm = (gradient[0] + gradient[1]) ** 2
-        # temp = [gradient[0] / xp.sqrt(norm + epsilon), gradient[1] / xp.sqrt(norm + epsilon)]
-        # TV_update = divergence(temp)
-
         TV_update = grad_TV(objectPatch, epsilon=1e-2)
 
         updated_object = self.objectPatchUpdate(objectPatch, DELTA)
