@@ -16,7 +16,7 @@ from PtyLab.utils.scanGrids import GenerateNonUniformFermat
 from PtyLab.utils.utils import cart2pol, circ, fft2c, gaussian2D
 
 
-def generate_simu_hdf5(output_path: Path) -> None:
+def generate_simu_hdf5(output_path: Path, phase_object: bool = True) -> None:
     """
     Generate a synthetic CPM ptychography dataset and save it as an HDF5 file.
 
@@ -29,6 +29,11 @@ def generate_simu_hdf5(output_path: Path) -> None:
     output_path : Path
         Destination file path (e.g. ``example_data/simu.hdf5``).
         The parent directory must already exist.
+    phase_object : bool
+        If True (default), the spiral carries a vortex and quadratic phase. The
+        quadratic phase acts like a lens, so the in-focus object is not the
+        sharpest plane; use False (amplitude-only spiral) to test autofocusing
+        such as zPIE.
     """
     output_path = Path(output_path)
 
@@ -77,7 +82,10 @@ def generate_simu_hdf5(output_path: Path) -> None:
     b = 33
     theta, rho = cart2pol(Xo, Yo)
     t = (1 + np.sign(np.sin(b * theta + 2 * np.pi * (rho / d) ** 2))) / 2
-    phaseFun = np.exp(1.0j * (theta + 2 * np.pi * (rho / d) ** 2))
+    if phase_object:
+        phaseFun = np.exp(1.0j * (theta + 2 * np.pi * (rho / d) ** 2))
+    else:
+        phaseFun = 1.0
     t = t * circ(Xo, Yo, Lo) * (1 - circ(Xo, Yo, 200 * dxo)) * phaseFun + circ(
         Xo, Yo, 130 * dxo
     )
