@@ -1,4 +1,4 @@
-from typing import List, Tuple, Union
+from collections.abc import Callable
 
 import numpy as np
 
@@ -28,7 +28,9 @@ def std(field, aleph=1e-2):
 
 def min_std(*args, **kwargs):
     """
-    Return minus the standard deviation of a field. See ``Ptylab.Regularizers.std''  for more info
+    Return minus the standard deviation of a field.
+
+    See ``PtyLab.Regularizers.std`` for more info.
 
     Parameters
     ----------
@@ -67,9 +69,7 @@ def TV(field, aleph=1e-3):
 
     grad_x = xp.roll(field, -1, axis=-1) - xp.roll(field, 1, axis=-1)
     grad_y = xp.roll(field, -1, axis=-2) - xp.roll(field, 1, axis=-2)
-    value = xp.sum(
-        xp.sqrt(abs(grad_x * grad_x.conj()) + abs(grad_y * grad_y.conj()) + aleph)
-    )
+    value = xp.sum(xp.sqrt(abs(grad_x) ** 2 + abs(grad_y) ** 2 + aleph))
     value = float(asNumpyArray(value))
     return value
 
@@ -83,17 +83,19 @@ def metric_at(
     intensity_only=False,
     return_propagated=False,
     average_by_power=True,
-    metric: str = TV,
+    metric: str | Callable = TV,
     savemem=True,
-) -> Union[Tuple[np.ndarray, np.ndarray], np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray] | np.ndarray:
     """
     Return the value of a metric function over a range of distances given by dz.
 
     Note on savemem:
-        When savemem == False, the entire field is propagated and only afterwards a slice is extracted.
-        This is the right way to do it for larger propagation distances. However, for small propagation distances
-        a lot of time can be saved by only propagating the sliced area in the original, and for autofocusing typically only small
-        amounts of propagation are required.
+        When savemem == False, the entire field is propagated and only afterwards
+        a slice is extracted. This is the right way to do it for larger
+        propagation distances. However, for small propagation distances a lot of
+        time can be saved by only propagating the sliced area in the original,
+        and for autofocusing typically only small amounts of propagation are
+        required.
 
     Parameters
     ----------
@@ -105,17 +107,19 @@ def metric_at(
         Pixel size of the field
     wavelength: float
         Wavelength to be propagated at
-    ss: Union[slice, slice]
+    ss: tuple[slice, slice]
         The region to propagate.
     intensity_only: bool
-        Wether to only asses the intensity or the complex field
+        Whether to only assess the intensity or the complex field
     return_propagated: bool
         If true, returns the propagated field
     average_by_power: bool
         Divide metric by the average intensity for every distance
-    metric: Callable or string
-        The quality metric to be employed. Should have signature function(x, eps) and return a single floating point number.
-        Alternatively, one can provide 'TV', 'STD' or 'MIN_STD' as a metric and it will be mapped to the corresponding functions in this module.
+    metric: Callable or str
+        The quality metric to be employed. Should have signature
+        function(x, eps) and return a single floating point number.
+        Alternatively, one can provide 'TV', 'STD' or 'MIN_STD' as a metric and
+        it will be mapped to the corresponding functions in this module.
     savemem:
         Save memory. Default true
 
@@ -124,13 +128,14 @@ def metric_at(
 
     """
     possible_metrics = {"TV": TV, "STD": std, "MIN_STD": min_std}
-    if not isinstance(type(metric), type(callable)):
+    if not callable(metric):
         try:
             metric = possible_metrics[metric.upper()]
         except KeyError:
             raise KeyError(
-                f"Could not map {metric} to a metric. Allowed keywords are: {[k for k in possible_metrics.keys()]}"
-            )
+                f"Could not map {metric} to a metric. "
+                f"Allowed keywords are: {list(possible_metrics)}"
+            ) from None
 
     if savemem:
         # SY and sx are extracting after propagation, sy1 and sx1 are extracting before
@@ -145,10 +150,9 @@ def metric_at(
         dz = dz.get()
 
     OE_ff = fft2c(object_estimate[..., sy1, sx1])
-    if intensity_only:
-        op = lambda x: abs(x).real ** 2
-    else:
-        op = lambda x: x
+
+    def op(x):
+        return abs(x) ** 2 if intensity_only else x
 
     scores = []
     OEs = []
@@ -162,9 +166,9 @@ def metric_at(
                 bandlimit=False,
                 is_FT=True,
             )[0][sy, sx]
-        )  # [...,sy,sx])
+        )
         if average_by_power and not intensity_only:
-            OE = OE / abs(OE**2).mean()
+            OE = OE / (abs(OE) ** 2).mean()
         elif average_by_power and intensity_only:
             OE = OE / OE.mean()
 
