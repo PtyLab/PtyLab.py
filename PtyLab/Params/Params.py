@@ -1,4 +1,5 @@
 import logging
+import warnings
 
 import numpy as np
 
@@ -129,8 +130,8 @@ class Params(object):
         self.TV_autofocus_intensityonly = False
         # stepsize
         self.TV_autofocus_stepsize = 5
-        # ???
-        self.TV_autofocus_aleph = 0.01
+        # Deprecated, see the TV_autofocus_aleph property below.
+        self._TV_autofocus_aleph = 0.01
         # Region of interest. Can either be in pixels or in a fraction of No/ Np
         self.TV_autofocus_roi = [0.4, 0.6]
         # Propagation range in depths of focus
@@ -234,6 +235,26 @@ class Params(object):
     def propagator(self, value):
         """Alias for propagatorType."""
         self.propagatorType = value
+
+    # Deprecated: unused and has no effect. Kept for backward compatibility.
+    # No docstring on purpose, so it stays out of the API docs.
+    @property
+    def TV_autofocus_aleph(self):
+        warnings.warn(
+            "`params.TV_autofocus_aleph` is deprecated and has no effect.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self._TV_autofocus_aleph
+
+    @TV_autofocus_aleph.setter
+    def TV_autofocus_aleph(self, value):
+        warnings.warn(
+            "`params.TV_autofocus_aleph` is deprecated and has no effect.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self._TV_autofocus_aleph = value
 
     @property
     def gpuSwitch(self):
