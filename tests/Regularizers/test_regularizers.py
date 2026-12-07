@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 from numpy.testing import assert_allclose
-from PtyLab.Regularizers import TV, grad_TV
+from PtyLab.Regularizers import TV, grad_TV, metric_at
 
 
 @pytest.fixture
@@ -41,3 +41,13 @@ def test_tv_matches_reference(complex_object):
     expected = np.sum(np.sqrt(abs(grad_x) ** 2 + abs(grad_y) ** 2 + aleph))
 
     assert_allclose(TV(complex_object, aleph), expected)
+
+
+def test_metric_at_accepts_callable_metric():
+    rng = np.random.default_rng(0)
+    obj = rng.random((64, 64)) + 1j * rng.random((64, 64))
+    args = (obj, np.linspace(-1e-5, 1e-5, 3), 1e-6, 500e-9)
+
+    # Before the fix, a callable metric (incl. the default, TV) raised AttributeError.
+    assert_allclose(metric_at(*args, metric=TV), metric_at(*args, metric="TV"))
+    assert_allclose(metric_at(*args), metric_at(*args, metric="TV"))
