@@ -238,6 +238,26 @@ def test_read_out_sigma_map_equals_pixelwise_scalar_losses(loss):
     assert with_map.item() == pytest.approx(pixelwise.item(), rel=1e-12)
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    "loss",
+    [
+        partial(amplitude_loss, anscombe_offset_switch=True),
+        poisson_loss,
+        mixed_poisson_gaussian_loss,
+    ],
+)
+def test_read_out_sigma_map_follows_intensity_device_and_dtype(loss, device):
+    intensity = torch.rand(2, 3, 3, device=device)  # float32
+    measured = torch.rand(2, 3, 3, device=device)
+    sigma = torch.rand(3, 3, dtype=torch.float64) + 0.2  # float64, on the CPU
+
+    value = loss(intensity, measured, torch.tensor(1.0, device=device), read_out_sigma=sigma)
+
+    assert value.dtype == torch.float32
+    assert value.device == intensity.device
+
+
 def test_plain_amplitude_refuses_a_read_out_sigma_map():
     with pytest.raises(ValueError, match="anscombe_offset_switch"):
         amplitude_loss(
