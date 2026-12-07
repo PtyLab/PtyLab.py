@@ -12,6 +12,7 @@ except ImportError:
 
 import logging
 import sys
+import warnings
 
 from PtyLab.Engines.BaseEngine import BaseEngine
 from PtyLab.ExperimentalData.ExperimentalData import ExperimentalData
@@ -128,8 +129,10 @@ class zPIE(BaseEngine):
         - `numIterations = 50`:
         Number of reconstruction iterations.
 
-        - `DoF = reconstruction.DoF`:
-        Depth-of-field scale used to define the axial search interval.
+        - `DoF = None`:
+        Half-width of the axial search interval. `None` uses
+        `reconstruction.DoF` at the current `zo`, recomputed every iteration;
+        set a number to fix it.
 
         - `zPIEgradientStepSize = 100`:
         Scaling factor applied to the axial feedback term when updating the
@@ -151,11 +154,20 @@ class zPIE(BaseEngine):
         self.betaProbe = 0.25
         self.betaObject = 0.25
         self.numIterations = 50
-        self.DoF = self.reconstruction.DoF
+        self.DoF = None  # follow reconstruction.DoF, see the DoF property
         self.zPIEgradientStepSize = 100  # gradient step size for axial position correction (typical range [1, 100])
         self.zPIEfriction = 0.7
         self.focusObject = True
         self.zMomentun = 0
+
+    @property
+    def DoF(self):
+        """Half-width of the axial search interval (defaults to reconstruction.DoF)."""
+        return self.reconstruction.DoF if self._DoF is None else self._DoF
+
+    @DoF.setter
+    def DoF(self, value):
+        self._DoF = value
 
     def show_defocus(self, viewer=None, scanrange_times_dof=1000, N_points=10):
         r"""
@@ -322,6 +334,13 @@ class zPIE(BaseEngine):
         self.changeOptimizable(reconstruction)
         self._prepareReconstruction()
 
+        if self.params.TV_autofocus:
+            warnings.warn(
+                "params.TV_autofocus is ignored by zPIE, which updates zo itself; "
+                "running both would move zo twice per iteration.",
+                stacklevel=2,
+            )
+
         ###################################### actual reconstruction zPIE_engine #######################################
 
         xp = getArrayModule(self.reconstruction.object)
@@ -346,7 +365,6 @@ class zPIE(BaseEngine):
         for loop in self.pbar:
             # set position order
             self.setPositionOrder()
-            imProps = []
 
             # get positions
             if loop == 0:
@@ -396,7 +414,6 @@ class zPIE(BaseEngine):
                                 self.reconstruction.Lp,
                                 is_FT=False,
                             )
-                    imProps.append(asNumpyArray(imProp))
                     # TV approach
                     aleph = 1e-2
                     gradx = xp.roll(imProp, -1, axis=-1) - xp.roll(imProp, 1, axis=-1)
@@ -423,20 +440,19 @@ class zPIE(BaseEngine):
                 )
                 zNew = self.reconstruction.zo + self.zMomentun
 
-            self.reconstruction.zHistory.append(self.reconstruction.zo)
-
-            # print updated z
-            self.pbar.set_description(
-                "zPIE: update z = %.3f mm (dz = %.1f um)"
-                % (self.reconstruction.zo * 1e3, self.zMomentun * 1e6)
-            )
-
             # reset coordinates: the zo setter also rescales dxp = wavelength * zo / Ld, and the
             # positions follow from dxp; with ASP the sampling does not depend on z, so keep it
             dxp = self.reconstruction.dxp
             self.reconstruction.zo = zNew
             if self.params.propagatorType == "ASP":
                 self.reconstruction.dxp = dxp
+
+            # record and print the z used for this iteration's object/probe updates
+            self.reconstruction.zHistory.append(self.reconstruction.zo)
+            self.pbar.set_description(
+                "zPIE: update z = %.3f mm (dz = %.1f um)"
+                % (self.reconstruction.zo * 1e3, self.zMomentun * 1e6)
+            )
             ##################################################################################################################
 
             for positionLoop, positionIndex in enumerate(self.positionIndices):
@@ -530,6 +546,15 @@ class zPIE(BaseEngine):
             self.logger.info("switch to cpu")
             self._move_data_to_cpu()
             self.params.gpuFlag = 0
+
+    def applyConstraints(self, loop):
+        """Apply the shared constraints, except TV autofocus (zPIE sets zo itself)."""
+        tv_autofocus = self.params.TV_autofocus
+        self.params.TV_autofocus = False
+        try:
+            super().applyConstraints(loop)
+        finally:
+            self.params.TV_autofocus = tv_autofocus
 
     def objectPatchUpdate(self, objectPatch: np.ndarray, DELTA: np.ndarray):
         """
