@@ -118,6 +118,9 @@ def poisson_loss(
     _check_read_out_sigma(read_out_sigma)
     if not isfinite(eps) or eps <= 0:
         raise ValueError("eps must be a positive finite scalar.")
+    if torch.is_tensor(read_out_sigma):
+        # A map on another device or dtype follows the intensities.
+        read_out_sigma = read_out_sigma.to(predicted_intensity)
     # s^2 per pixel: a scalar, or a map that broadcasts against the batch.
     shift = (read_out_sigma / gain) ** 2
     counts = predicted_intensity / gain + shift
@@ -195,7 +198,10 @@ def amplitude_loss(
     if not isfinite(eps) or eps <= 0:
         raise ValueError("eps must be a positive finite scalar.")
     if anscombe_offset_switch:
-        # c = 3g/8 + σ²/g, per pixel when σ is a map.
+        if torch.is_tensor(read_out_sigma):
+            # readout tensor on another device or dtype follows the intensities.
+            read_out_sigma = read_out_sigma.to(predicted_intensity)
+        # c = 3g/8 + σ²/g, per pixel when σ is a 2D tensor.
         offset = 0.375 * gain + read_out_sigma**2 / gain
         predicted_amplitude = torch.sqrt(predicted_intensity.clamp_min(0.0) + offset)
         measured_amplitude = torch.sqrt((measured_intensity + offset).clamp_min(0.0))
@@ -262,6 +268,9 @@ def mixed_poisson_gaussian_loss(
     _check_read_out_sigma(read_out_sigma)
     if not isfinite(eps) or eps <= 0:
         raise ValueError("eps must be a positive finite scalar.")
+    if torch.is_tensor(read_out_sigma):
+        # A map on another device or dtype follows the intensities.
+        read_out_sigma = read_out_sigma.to(predicted_intensity)
 
     # v = g I + σ² + ε, with σ² per pixel when σ is a map.
     variance = gain * predicted_intensity.clamp_min(0.0) + (read_out_sigma**2) + eps
