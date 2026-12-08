@@ -37,10 +37,17 @@ def _check_read_out_sigma(read_out_sigma):
         raise ValueError("read_out_sigma must be a nonnegative finite scalar.")
 
 
+def _total_power(total_power, measured_intensity):
+    """Return `total_power`, or the power of `measured_intensity` when it is None."""
+    if total_power is None:
+        return measured_intensity.sum()
+    return total_power
+
+
 def intensity_loss(
     predicted_intensity,
     measured_intensity,
-    total_power,
+    total_power=None,
 ):
     r"""
     Squared intensity error, for Gaussian noise with constant variance.
@@ -52,7 +59,10 @@ def intensity_loss(
     Args:
         predicted_intensity (torch.Tensor): Predicted intensity $I$.
         measured_intensity (torch.Tensor): Measured intensity $y$, same shape.
-        total_power (torch.Tensor): Total measured power $P$ of the scan.
+        total_power (torch.Tensor, optional): Total measured power $P$ of the
+            scan. You don't need to set it: GradientEngine passes the full-scan
+            value automatically. When calling the loss directly, it defaults
+            to `measured_intensity.sum()`.
 
     Returns:
         torch.Tensor: Real scalar loss.
@@ -65,13 +75,15 @@ def intensity_loss(
         ```
     """
     residual = predicted_intensity - measured_intensity
-    return residual.square().sum() / total_power.square()
+    return (
+        residual.square().sum() / _total_power(total_power, measured_intensity).square()
+    )
 
 
 def poisson_loss(
     predicted_intensity,
     measured_intensity,
-    total_power,
+    total_power=None,
     gain=1.0,
     read_out_sigma=0.0,
     eps=1e-10,
@@ -92,7 +104,10 @@ def poisson_loss(
     Args:
         predicted_intensity (torch.Tensor): Predicted intensity $I$, detector units.
         measured_intensity (torch.Tensor): Measured intensity $y$, detector units, same shape.
-        total_power (torch.Tensor): Total measured power $P$ of the scan.
+        total_power (torch.Tensor, optional): Total measured power $P$ of the
+            scan. You don't need to set it: GradientEngine passes the full-scan
+            value automatically. When calling the loss directly, it defaults
+            to `measured_intensity.sum()`.
         gain (float, optional): Detector gain $g$.
         read_out_sigma (float or torch.Tensor, optional): Readout noise
             $\sigma$, detector units.
@@ -126,13 +141,13 @@ def poisson_loss(
     counts = predicted_intensity / gain + shift
     return (
         counts - (measured_intensity / gain + shift) * counts.clamp_min(eps).log()
-    ).sum() / total_power
+    ).sum() / _total_power(total_power, measured_intensity)
 
 
 def amplitude_loss(
     predicted_intensity,
     measured_intensity,
-    total_power,
+    total_power=None,
     anscombe_offset_switch=False,
     gain=1.0,
     read_out_sigma=0.0,
@@ -165,7 +180,10 @@ def amplitude_loss(
     Args:
         predicted_intensity (torch.Tensor): Predicted intensity $I$, detector units.
         measured_intensity (torch.Tensor): Measured intensity $y$, detector units, same shape.
-        total_power (torch.Tensor): Total measured power $P$ of the scan.
+        total_power (torch.Tensor, optional): Total measured power $P$ of the
+            scan. You don't need to set it: GradientEngine passes the full-scan
+            value automatically. When calling the loss directly, it defaults
+            to `measured_intensity.sum()`.
         anscombe_offset_switch (bool, optional): Apply the shift $c$.
         gain (float, optional): Detector gain $g$. Only used with the shift.
         read_out_sigma (float or torch.Tensor, optional): Readout noise
@@ -214,13 +232,13 @@ def amplitude_loss(
         predicted_amplitude = torch.sqrt(predicted_intensity.clamp_min(0.0) + eps)
         measured_amplitude = measured_intensity.clamp_min(0.0).sqrt()
     residual = predicted_amplitude - measured_amplitude
-    return residual.square().sum() / total_power
+    return residual.square().sum() / _total_power(total_power, measured_intensity)
 
 
 def mixed_poisson_gaussian_loss(
     predicted_intensity,
     measured_intensity,
-    total_power,
+    total_power=None,
     gain=1.0,
     read_out_sigma=0.0,
     eps=1e-8,
@@ -240,7 +258,10 @@ def mixed_poisson_gaussian_loss(
     Args:
         predicted_intensity (torch.Tensor): Predicted intensity $I$, detector units.
         measured_intensity (torch.Tensor): Measured intensity $y$, detector units, same shape.
-        total_power (torch.Tensor): Total measured power $P$ of the scan.
+        total_power (torch.Tensor, optional): Total measured power $P$ of the
+            scan. You don't need to set it: GradientEngine passes the full-scan
+            value automatically. When calling the loss directly, it defaults
+            to `measured_intensity.sum()`.
         gain (float, optional): Detector gain $g$.
         read_out_sigma (float or torch.Tensor, optional): Readout noise
             $\sigma$, detector units.
@@ -277,4 +298,4 @@ def mixed_poisson_gaussian_loss(
     residual_sq = (predicted_intensity - measured_intensity).square()
 
     nll = 0.5 * ((residual_sq / variance) + variance.log())
-    return nll.sum() / total_power
+    return nll.sum() / _total_power(total_power, measured_intensity)
