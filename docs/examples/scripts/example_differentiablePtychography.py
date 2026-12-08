@@ -229,10 +229,13 @@ plt.show()
 # `engine.lossFunction` sets the loss, with its options passed through `functools.partial`. Below, the 4-mode reconstruction continues with the Anscombe version of the amplitude loss, which suits photon-counting (Poisson) data better:
 #
 # $$
-# \mathcal{L}_\text{A} = \frac{1}{P_\text{tot}}\sum_i \left(\sqrt{I_i + c} - \sqrt{y_i + c}\right)^2 ,\qquad c = \tfrac{3}{8} ,
+# \mathcal{L}_\text{A} = \frac{1}{P_\text{tot}}\sum_i \left(\sqrt{I_i + c} - \sqrt{y_i + c}\right)^2 ,\qquad c = \tfrac{3}{8}\,g + \frac{\sigma^2}{g} ,
 # $$
 #
-# where the shift $c$ makes the square root of Poisson counts have nearly constant variance. The Poisson and mixed Poisson-Gaussian losses are set the same way; see the [guide](../differentiable/overview.md#losses).
+# where $g$ is the detector gain and $\sigma$ the readout noise, both in detector units. The shift $c$ gives Poisson counts with readout noise nearly the same variance at every intensity. This run keeps the defaults $g = 1$ and $\sigma = 0$, so $c = 3/8$. The Poisson and mixed Poisson-Gaussian losses are set the same way; see the [guide](../differentiable/overview.md#losses).
+#
+# !!! note "Readout noise from dark frames"
+#     Record a few tens of dark frames, subtract their mean from the data (without clipping negative values), and use their standard deviation as $\sigma$: `sigma = darks.std(axis=0)` for a per-pixel map, or its mean for a single value. Then pass it to the loss with `partial(amplitude_loss, anscombe_offset_switch=True, read_out_sigma=sigma)`. A map must be in the same orientation as the frames.
 #
 # The new run starts from the current object and probe, with a fresh optimizer. Its errors are added to `reconstruction.error`, so the error and purity plots continue where the last run stopped. The constraints are set again because `reconstruct(phases=...)` resets the engine's settings when it ends.
 

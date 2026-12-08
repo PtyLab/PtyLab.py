@@ -13,7 +13,7 @@ PtyLab is an inverse modeling toolbox for **conventional (CPM)** and **Fourier (
 
     Install PtyLab.py and run a first reconstruction.
 
-    [:octicons-arrow-right-24: Quick Start](getting-started/quickstart.md)
+    [:octicons-arrow-right-24: Getting Started](getting-started/installation.md)
 
 -   :material-notebook-outline:{ .lg .middle } **Examples**
 
