@@ -1,0 +1,6 @@
+changelog:
+  categories:
+    - title: ⚠️ Breaking changes
+      labels: [breaking]
+    - title: Other changes
+      labels: ["*"]
