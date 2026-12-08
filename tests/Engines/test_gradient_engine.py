@@ -233,6 +233,17 @@ def test_forward_matches_centered_fields(propagator, opr):
         torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
 
 
+def test_batch_size_full_and_invalid(engine):
+    assert engine.batchSize == "full"
+    engine.numIterations = 1
+    engine.reconstruct()
+    assert len(engine.batchIndices(torch.arange(4))) == 1
+    for size in (None, "all", 0, 2.5, True):
+        engine.batchSize = size
+        with pytest.raises(ValueError, match='positive integer or "full"'):
+            engine.reconstruct()
+
+
 def test_asp_rejects_different_pixel_spacings(engine):
     engine.params.propagator = "ASP"
     with pytest.raises(ValueError, match="pixel spacings"):
