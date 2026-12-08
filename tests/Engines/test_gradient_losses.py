@@ -9,6 +9,7 @@ torch = pytest.importorskip("torch")
 
 from PtyLab.Engines.GradientEngine.losses import (
     amplitude_loss,
+    intensity_loss,
     mixed_poisson_gaussian_loss,
     poisson_loss,
 )
@@ -271,3 +272,14 @@ def test_plain_amplitude_refuses_a_read_out_sigma_map():
 def test_plain_amplitude_refuses_a_gain():
     with pytest.raises(ValueError, match="anscombe_offset_switch"):
         amplitude_loss(torch.ones(2), torch.ones(2), torch.tensor(1.0), gain=2.0)
+
+
+@pytest.mark.parametrize(
+    "loss", [intensity_loss, poisson_loss, amplitude_loss, mixed_poisson_gaussian_loss]
+)
+def test_total_power_defaults_to_measured_power(loss):
+    predicted = torch.tensor([0.5, 1.0, 2.5], dtype=torch.float64)
+    measured = torch.tensor([0.4, 1.2, 2.0], dtype=torch.float64)
+    torch.testing.assert_close(
+        loss(predicted, measured), loss(predicted, measured, measured.sum())
+    )
