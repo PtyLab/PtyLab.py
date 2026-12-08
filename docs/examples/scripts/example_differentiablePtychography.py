@@ -229,7 +229,7 @@ plt.show()
 # `engine.lossFunction` sets the loss, with its options passed through `functools.partial`. Below, the 4-mode reconstruction continues with the Anscombe version of the amplitude loss, which suits photon-counting (Poisson) data better:
 #
 # $$
-# \mathcal{L}_\text{A} = \frac{1}{P_\text{tot}}\sum_i \left(\sqrt{I_i + c} - \sqrt{y_i + c}\right)^2 ,\qquad c = \tfrac{3}{8}\,g + \frac{\sigma^2}{g} ,
+# \mathcal{L}_\text{A} = \frac{1}{P_\text{tot}}\sum_i \left(\sqrt{I_i + c} - \sqrt{y_i + c}\right)^2 ,\qquad c = \frac{3}{8}\,g + \frac{\sigma^2}{g} ,
 # $$
 #
 # where $g$ is the detector gain and $\sigma$ the readout noise, both in detector units. Note that $P_\text{tot}$ is set automatically by the engine. The shift $c$ gives Poisson counts with readout noise nearly the same variance at every intensity. This run keeps the defaults $g = 1$ and $\sigma = 0$, so $c = 3/8$. For more details, see the [guide](../differentiable/overview.md#losses).
