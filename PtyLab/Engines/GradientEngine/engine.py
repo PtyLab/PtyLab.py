@@ -42,6 +42,11 @@ def _is_number(value, kind=Real):
     return isinstance(value, kind) and not isinstance(value, bool)
 
 
+def _is_full_batch(size):
+    """Return whether a `batchSize` asks for the whole scan as one batch."""
+    return isinstance(size, str) and size == "full"
+
+
 class GradientEngine(BaseEngine):
     r"""
     Estimate selected physical parameters from a full ptychographic scan by
@@ -157,11 +162,11 @@ class GradientEngine(BaseEngine):
             `[ProbeCentering(), ObjectAmplitudeClamp(1.0)]`. `afterStep` still
             runs after them for subclasses. Initialized to an empty list.
 
-        batchSize (int or None):
-            Frames forwarded per batch. None forwards the whole scan as one
+        batchSize (int or "full"):
+            Frames forwarded per batch. `"full"` forwards the whole scan as one
             tensor; set an integer only to bound memory. The step stays one
             per full scan, with gradients accumulated over batches, so the
-            result does not depend on it. Initialized to None.
+            result does not depend on it. Initialized to `"full"`.
 
         memoryBudget (float or None):
             CUDA only: bytes of allocated CUDA memory of the process (other
@@ -258,7 +263,7 @@ class GradientEngine(BaseEngine):
     def __init__(self, reconstruction, experimentalData, params, monitor):
         super().__init__(reconstruction, experimentalData, params, monitor)
         self.numIterations = 100
-        self.batchSize = None
+        self.batchSize = "full"
         self.memoryBudget = None
         self.dataDevice = None
         self.compile = False
@@ -298,10 +303,10 @@ class GradientEngine(BaseEngine):
                 If the data, the propagator or the state counts are not supported
                 in this version.
         """
-        if self.batchSize is not None and (
+        if not _is_full_batch(self.batchSize) and (
             not _is_number(self.batchSize, Integral) or self.batchSize < 1
         ):
-            raise ValueError("batchSize must be a positive integer or None.")
+            raise ValueError('batchSize must be a positive integer or "full".')
         if self.memoryBudget is not None and (
             not _is_number(self.memoryBudget) or not self.memoryBudget > 0
         ):
@@ -792,7 +797,10 @@ class GradientEngine(BaseEngine):
         # the monitor counts iterations as len(error), so a reset would restart them.
         if not hasattr(self.reconstruction, "error"):
             self.reconstruction.error = []
-        self.effectiveBatchSize = self.batchSize
+        # None is split_indices' whole-scan batch.
+        self.effectiveBatchSize = (
+            None if _is_full_batch(self.batchSize) else self.batchSize
+        )
         if self.memoryBudget is not None and torch.device(self.device).type == "cuda":
             self.effectiveBatchSize = self.suggestBatchSize(self.memoryBudget)[
                 "batch size"

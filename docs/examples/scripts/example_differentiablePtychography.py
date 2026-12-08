@@ -111,6 +111,10 @@ engine = GradientEngine(single, experimentalData, params, monitor)
 print("device:", engine.device)
 
 # %% [markdown]
+# !!! note "Batch size"
+#     `engine.batchSize = "full"` (the default) forwards all scan positions as one batch; if you are limited in GPU memory, set this to a smaller integer value (e.g., a quarter of the scan positions).
+
+# %% [markdown]
 # ## Blind reconstruction with `blind_recipe`
 #
 # From a flat start, plain Adam can settle in a poor solution. `blind_recipe` builds two phases, run with `engine.reconstruct(phases=...)`:
