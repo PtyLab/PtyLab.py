@@ -603,8 +603,7 @@ class BaseEngine(object):
         """
         if self.params.fftshiftSwitch:
             if self.params.fftshiftFlag == 0:
-                print("check fftshift...")
-                print("fftshift data for fast far-field update")
+                self.logger.debug("fftshift detector data for fast far-field updates")
                 # shift detector quantities
                 self.experimentalData.ptychogram = np.fft.ifftshift(
                     self.experimentalData.ptychogram, axes=(-1, -2)
@@ -618,7 +617,7 @@ class BaseEngine(object):
                         self.experimentalData.W = np.fft.ifftshift(
                             self.experimentalData.W, axes=(-1, -2)
                         )
-                if self.experimentalData.emptyBeam is not None:
+                if getattr(self.experimentalData, "emptyBeam", None) is not None:
                     self.experimentalData.emptyBeam = np.fft.ifftshift(
                         self.experimentalData.emptyBeam, axes=(-1, -2)
                     )
@@ -630,8 +629,7 @@ class BaseEngine(object):
                 self.params.fftshiftFlag = 1
         else:
             if self.params.fftshiftFlag == 1:
-                print("check fftshift...")
-                print("ifftshift data")
+                self.logger.debug("shift detector data back to the centered order")
                 self.experimentalData.ptychogram = np.fft.fftshift(
                     self.experimentalData.ptychogram, axes=(-1, -2)
                 )
@@ -639,11 +637,12 @@ class BaseEngine(object):
                     self.experimentalData.ptychogramDownsampled = np.fft.fftshift(
                         self.experimentalData.ptychogramDownsampled, axes=(-1, -2)
                     )
-                if self.experimentalData.W != None:
+                # W only exists for aPIE data; `!= None` on an array is ambiguous.
+                if getattr(self.experimentalData, "W", None) is not None:
                     self.experimentalData.W = np.fft.fftshift(
                         self.experimentalData.W, axes=(-1, -2)
                     )
-                if self.experimentalData.emptyBeam != None:
+                if getattr(self.experimentalData, "emptyBeam", None) is not None:
                     self.experimentalData.emptyBeam = np.fft.fftshift(
                         self.experimentalData.emptyBeam, axes=(-1, -2)
                     )
@@ -1652,7 +1651,8 @@ class BaseEngine(object):
             if self.monitor.verboseLevel == "high":
                 Iestimated = asNumpyArray(self.reconstruction.Iestimated)
                 Imeasured = asNumpyArray(self.reconstruction.Imeasured)
-                if self.params.fftshiftSwitch:
+                # the flag, not the switch: GradientEngine ignores the switch
+                if self.params.fftshiftFlag:
                     # the engine works on fftshifted detector frames; shift back
                     # so the zero frequency is in the centre of the image
                     Iestimated = np.fft.fftshift(Iestimated)

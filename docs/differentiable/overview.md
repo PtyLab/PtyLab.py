@@ -16,7 +16,7 @@ flowchart LR
 The forward model is conventional ptychography (CPM) with the `Fraunhofer`, `Fresnel`, `ASP` or `scaledASP` propagator. Besides a single probe, it supports [mixed states](#mixed-states) and [orthogonal probe relaxation](#orthogonal-probe-relaxation), and it can include a [detector background](#detector-background). Noise models enter as [losses](#losses), and [regularizers](#regularizers) and [constraints](#constraints) guide the joint optimization of the parameters of interest. As in the classic engines, object and probe keep the 6D array layout of `Reconstruction`, and the `Monitor` shows the live reconstruction.
 
 !!! note "TBA"
-    The module is a work in progress; more features will come in later releases. For CPM multi-wavelength, multislice, the polychrome and two-step propagators or correction methods are not supported yet. Most classic `Params` switches are rejected at the start of a run (the list is `GradientEngine.unsupportedSettings`); a few have a gradient counterpart here, such as TV through [`engine.regularizers`](#regularizers). Differentiable counterpart for FPM is not planned at the moment.
+    The module is a work in progress; more features will come in later releases. For CPM multi-wavelength, multislice, the polychrome and two-step propagators or correction methods are not supported yet. Classic constraint switches such as `orthogonalizationSwitch` are skipped with a warning, so you can switch between a classic engine and this one without changing `params`; their counterparts here are [`engine.constraints`](#constraints) and [`engine.regularizers`](#regularizers). Switches that change the model or the data, such as `positionCorrectionSwitch`, are rejected (the list is `GradientEngine.unsupportedSettings`). Differentiable counterpart for FPM is not planned at the moment.
 
 ## Installation
 
@@ -45,7 +45,7 @@ reconstruction.saveResults("result.hdf5", snapshot=monitor)  # plus a PNG of the
 
 The constructor, `reconstruct()` and the results (`reconstruction.object`, `.probe`, `.error` as NumPy arrays) work as in the other engines. 
 
-The engine runs on `"cuda"` if available, else on `"cpu"`; set `engine.device` to override. `params.gpuSwitch` is ignored: it only controls CuPy for the classic engines.
+The engine runs on `"cuda"` if available, else on `"cpu"`; set `engine.device` to override. `params.gpuSwitch` and `params.fftshiftSwitch` are ignored: they only control CuPy and the detector pixel order of the classic engines.
 
 ## Selecting parameters
 
