@@ -232,6 +232,8 @@ class GradientEngine(BaseEngine):
         ```
     """
 
+    # momentumAcceleration is not listed: mPIE switches it on in the shared
+    # params, and the optimizer here has momentum of its own, so it is ignored.
     unsupportedSettings = (
         "objectTVregSwitch",
         "FourierMaskSwitch",
@@ -258,7 +260,6 @@ class GradientEngine(BaseEngine):
         "TV_autofocus",
         "OPRP",
         "SHG_probe",
-        "momentumAcceleration",
         "adaptiveMomentumAcceleration",
         "weigh_probe_updates_by_intensity",
     )
@@ -804,7 +805,10 @@ class GradientEngine(BaseEngine):
         self.optimizer = self.createOptimizer()
         # reconstruction.error keeps growing over runs, as in the classic engines:
         # the monitor counts iterations as len(error), so a reset would restart them.
-        if not hasattr(self.reconstruction, "error"):
+        # A NumPy array comes from a classic engine or loadResults(): a different
+        # error metric on another scale, so the history must start over rather than
+        # join both on one plot.
+        if not isinstance(getattr(self.reconstruction, "error", None), list):
             self.reconstruction.error = []
         # None is split_indices' whole-scan batch.
         self.effectiveBatchSize = (
@@ -1164,7 +1168,9 @@ class GradientEngine(BaseEngine):
                 for name, value in {**saved, **phase.settings()}.items():
                     setattr(self, name, value)
                 self.numIterations = phase.iterations
-                start = len(getattr(self.reconstruction, "error", []))
+                # A history that is not a list starts over in prepareReconstruction().
+                error = getattr(self.reconstruction, "error", None)
+                start = len(error) if isinstance(error, list) else 0
                 try:
                     self._run_iterations()
                 finally:
