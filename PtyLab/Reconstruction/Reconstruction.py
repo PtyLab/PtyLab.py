@@ -255,6 +255,7 @@ class Reconstruction(object):
     probe_stack: Any
     Iestimated: Any
     Imeasured: Any
+    error: Any  # history per iteration: a list or a NumPy array, by engine
 
     def __init__(self, data: ExperimentalData, params: Params):
         """
