@@ -37,6 +37,9 @@ class Params(object):
     optimizer1 = optimizers.
     """
 
+    # Set by the engines when the data are moved to the GPU; absent until then.
+    gpuFlag: int
+
     def __init__(self):
         # datalogger
         # Total variation regularizerion options

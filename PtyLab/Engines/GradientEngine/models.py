@@ -3,6 +3,7 @@ Torch components for the ptychographic forward model.
 """
 
 import math
+from typing import Any
 
 import numpy as np
 import torch
@@ -43,6 +44,8 @@ class SharedProbe(torch.nn.Module):
         probe.mode_powers()  # (nlambda, npsm)
         ```
     """
+
+    scale: torch.Tensor  # registered buffer
 
     def __init__(self, field, scale=1.0):
         super().__init__()
@@ -440,6 +443,10 @@ class PtychographyModel(torch.nn.Module):
         ```
     """
 
+    # Registered buffers; patch_origins is filled in by set_positions.
+    patch_offsets: torch.Tensor
+    patch_origins: torch.Tensor
+
     def __init__(self, object_field, probe, positions):
         super().__init__()
         self.object = torch.nn.Parameter(
@@ -457,7 +464,8 @@ class PtychographyModel(torch.nn.Module):
         self.register_buffer("patch_origins", None, persistent=False)
         self.register_parameter("background", None)
         self.set_positions(positions)
-        self.propagation = None
+        # Any callable mapping exit waves to detector fields; see set_propagation.
+        self.propagation: Any = None
 
     @staticmethod
     def validate(reconstruction):
@@ -621,7 +629,7 @@ class PtychographyModel(torch.nn.Module):
             probe_intensity = squared_modulus(probe).sum(dim=(1, 2, 3, 4))
             probe_intensity = probe_intensity.expand(len(indices), -1, -1)
             illumination = torch.zeros(
-                self.object.shape[-2:].numel(),
+                math.prod(self.object.shape[-2:]),
                 dtype=probe_intensity.dtype,
                 device=self.object.device,
             )

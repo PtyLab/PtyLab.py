@@ -2,6 +2,7 @@ import logging
 import time
 from copy import copy
 from pathlib import Path
+from typing import Any
 
 import h5py
 import numpy as np
@@ -249,6 +250,11 @@ class Reconstruction(object):
         "zled",
         "NA",
     ]
+
+    # Set by the engines during a run (NumPy or CuPy)
+    probe_stack: Any
+    Iestimated: Any
+    Imeasured: Any
 
     def __init__(self, data: ExperimentalData, params: Params):
         """
