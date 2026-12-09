@@ -810,6 +810,11 @@ class GradientEngine(BaseEngine):
         # join both on one plot.
         if not isinstance(getattr(self.reconstruction, "error", None), list):
             self.reconstruction.error = []
+            # The monitor's purity/zo traces use len(error) as iteration axis,
+            # so they start over too; else the new points overlap the old ones.
+            history = getattr(self.monitor, "parameterHistoryMonitor", None)
+            if history is not None:
+                history.clear()
         # None is split_indices' whole-scan batch.
         self.effectiveBatchSize = (
             None if _is_full_batch(self.batchSize) else self.batchSize

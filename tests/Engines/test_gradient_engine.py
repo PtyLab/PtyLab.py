@@ -120,6 +120,19 @@ def test_error_history_starts_over_after_a_classic_engine(engine):
     assert len(engine.reconstruction.error) == 6
 
 
+def test_parameter_traces_start_over_with_the_error_history(engine):
+    from PtyLab.Monitor.Plots import ParameterHistoryPlot
+
+    history = engine.monitor.parameterHistoryMonitor = ParameterHistoryPlot()
+    # As a classic run leaves it: purity recorded at iterations len(error).
+    for it in (10, 20):
+        history.record(it, {"purity [%]": {"probe": 90.0 + it}})
+    engine.reconstruction.error = np.ones(20)
+    engine.numIterations = 1
+    engine.reconstruct()
+    assert history.history == {}  # no old point shares an iteration with new ones
+
+
 def test_phase_histories_after_a_classic_engine(engine):
     from PtyLab.Engines.GradientEngine import blind_recipe
 

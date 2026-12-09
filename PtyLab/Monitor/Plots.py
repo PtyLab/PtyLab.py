@@ -349,6 +349,19 @@ class ParameterHistoryPlot(_LiveFigure):
                 its.append(iteration)
                 vals.append(value)
 
+    def clear(self):
+        """Forget all traces, e.g. when the error history starts over.
+
+        The traces are plotted against the iteration count `len(error)`; once
+        that restarts, old and new points would share the same iterations.
+        """
+        self.history = {}
+        self.positions = None
+        if self.figure is not None:
+            # draw() leaves the figure alone until a panel is active again
+            self.figure.clf()
+            self.drawNow()
+
     def record_positions(self, measured, corrected):
         """Keep the scan positions if position correction has moved any of them."""
         measured = gpuUtils.asNumpyArray(measured)
