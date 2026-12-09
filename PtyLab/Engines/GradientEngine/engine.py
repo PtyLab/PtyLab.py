@@ -3,8 +3,9 @@ Differentiable ptychography engine with PyTorch, built on
 `BaseEngine`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from numbers import Integral, Real
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from tqdm.auto import trange  # widget bar in Jupyter, text bar in a terminal
@@ -32,6 +33,9 @@ from .models import OPRProbe, PtychographyModel, SharedProbe, probe_scale
 from .phases import _SETTINGS, Phase
 from .propagation import KernelPropagator
 
+if TYPE_CHECKING:
+    from typing_extensions import TypeIs
+
 # Public parameter names -> model parameter names. The probe parameter is
 # scale-free (probe.field = P / s); users select it as "probe".
 _PARAMETER_NAMES = {"probe": "probe.field"}
@@ -42,7 +46,7 @@ def _is_number(value, kind=Real):
     return isinstance(value, kind) and not isinstance(value, bool)
 
 
-def _is_full_batch(size):
+def _is_full_batch(size) -> "TypeIs[Literal['full']]":
     """Return whether a `batchSize` asks for the whole scan as one batch."""
     return isinstance(size, str) and size == "full"
 
@@ -260,10 +264,14 @@ class GradientEngine(BaseEngine):
     )
     supportedPropagators = ("Fraunhofer", "Fresnel", "ASP", "scaledASP")
 
+    # Set by prepareReconstruction() and reset to None between runs to free the data.
+    measuredIntensities: Any
+    _loader: Any
+
     def __init__(self, reconstruction, experimentalData, params, monitor):
         super().__init__(reconstruction, experimentalData, params, monitor)
         self.numIterations = 100
-        self.batchSize = "full"
+        self.batchSize: int | Literal["full"] = "full"
         self.memoryBudget = None
         self.dataDevice = None
         self.compile = False
@@ -271,8 +279,9 @@ class GradientEngine(BaseEngine):
         self.learningRateProbe = 0.1  # scale-free, see probe_scale
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.parameters = None
-        self.model = None
-        self.lossFunction = amplitude_loss
+        # A PtychographyModel, or any custom torch.nn.Module; built at the first run.
+        self.model: Any = None
+        self.lossFunction: Callable[..., torch.Tensor] = amplitude_loss
         self.regularizers = []
         self.optimizerType = "adam"
         self.preconditionerAlpha = 0.1
