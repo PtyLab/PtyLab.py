@@ -226,18 +226,19 @@ plt.show()
 #
 # `engine.parameters` selects the estimated tensors and their learning rates; tensors that are not listed stay fixed. The probe rate is in scale-free units (the probe is stored divided by its typical amplitude), so the same value works across photon counts.
 #
-# `engine.lossFunction` sets the loss, with its options passed through `functools.partial`. Below, the 4-mode reconstruction continues with the Anscombe version of the amplitude loss, which suits photon-counting (Poisson) data better:
+# `engine.lossFunction` sets the loss, with its options passed through `functools.partial`. Below, the 4-mode reconstruction continues with the Generalized Anscombe transform, which suits photon-counting (Poisson) data better:
 #
 # $$
 # \mathcal{L}_\text{A} = \frac{1}{P_\text{tot}}\sum_i \left(\sqrt{I_i + c} - \sqrt{y_i + c}\right)^2 ,\qquad c = \frac{3}{8}\,g + \frac{\sigma^2}{g} ,
 # $$
 #
-# where $g$ is the detector gain and $\sigma$ the readout noise, both in detector units. Note that $P_\text{tot}$ is set automatically by the engine. The shift $c$ gives Poisson counts with readout noise nearly the same variance at every intensity. This run keeps the defaults $g = 1$ and $\sigma = 0$, so $c = 3/8$. For more details, see the [guide](../differentiable/overview.md#losses).
-#
+# where $g$ is the detector gain and $\sigma$ the readout noise, both in detector units. Note that $P_\text{tot}$ is set automatically by the engine. The shift $c$ gives Poisson counts nearly the same variance at every intensity.
+# For more details, see the [guide](../differentiable/overview.md#losses).
 # !!! note "Readout noise from dark frames"
 #     Record a few tens of dark frames, subtract their mean from the data (without clipping negative values), and use their standard deviation as $\sigma$: `sigma = darks.std(axis=0)` for a per-pixel map, or its mean for a single value. Then pass it to the loss with `partial(amplitude_loss, anscombe_offset_switch=True, read_out_sigma=sigma)`. A map must be in the same orientation as the frames.
 #
-# The new run starts from the current object and probe, with a fresh optimizer. Its errors are added to `reconstruction.error`, so the error and purity plots continue where the last run stopped. The constraints are set again because `reconstruct(phases=...)` resets the engine's settings when it ends.
+# This run keeps the defaults $g = 1$ and $\sigma = 0$. It starts from the current object and probe, with a new optimizer. Its errors are added to `reconstruction.error`, so the plots continue from the last run.
+# The constraints are set again because `reconstruct(phases=...)` resets the engine's settings when it ends.
 
 # %%
 engine.parameters = {"object": {"lr": 0.03}, "probe": {"lr": 0.1}}
