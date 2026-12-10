@@ -92,6 +92,44 @@ def test_unsupported_settings_fail_explicitly(engine, name, value):
         engine.reconstruct()
 
 
+def _run_mpie(engine, iterations):
+    from PtyLab.Engines.mPIE import mPIE
+
+    classic = mPIE(
+        engine.reconstruction, engine.experimentalData, engine.params, DummyMonitor()
+    )
+    classic.numIterations = iterations
+    classic.reconstruct()
+    # Classic engines grow the history with np.append, leaving a NumPy array.
+    assert isinstance(engine.reconstruction.error, np.ndarray)
+    # mPIE switches this on in the shared params; the gradient engine ignores it.
+    assert engine.params.momentumAcceleration
+
+
+def test_error_history_starts_over_after_a_classic_engine(engine):
+    _run_mpie(engine, 2)
+    engine.numIterations = 3
+    engine.reconstruct()
+    # The classic metric is on another scale, so it is not joined to the loss.
+    first = list(engine.reconstruction.error)
+    assert len(first) == 3
+    assert np.isfinite(first).all()
+    # Further gradient runs keep growing the same history.
+    engine.reconstruct()
+    assert engine.reconstruction.error[:3] == first
+    assert len(engine.reconstruction.error) == 6
+
+
+def test_phase_histories_after_a_classic_engine(engine):
+    from PtyLab.Engines.GradientEngine import blind_recipe
+
+    _run_mpie(engine, 2)
+    history = engine.reconstruct(phases=blind_recipe(10))
+    errors = [entry["error"] for entry in history]
+    assert [len(e) for e in errors] == [2, 8]
+    assert errors[0] + errors[1] == engine.reconstruction.error
+
+
 def test_gpu_switch_is_ignored_and_cupy_data_come_back(engine):
     engine.device = "cpu"
     engine.params._gpuSwitch = True  # the default on a machine with CuPy
