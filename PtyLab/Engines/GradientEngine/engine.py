@@ -1167,8 +1167,25 @@ class GradientEngine(BaseEngine):
             return None
         return self._run_phases(phases)
 
+    def _check_retained_shapes(self):
+        """Refuse to run a retained model whose states no longer match the reconstruction."""
+        if self.model is None:
+            return
+        # e.g. after addProbeModes or addObjectStates. Checked before a run starts:
+        # a failed run still exports the model and would overwrite the new states.
+        probe = getattr(self.model.probe, "field", None)
+        if tuple(self.model.object.shape) != self.reconstruction.object.shape or (
+            # the mode axis is -4 for the shared probe and the OPR stack
+            probe is not None and probe.shape[-4] != self.reconstruction.npsm
+        ):
+            raise ValueError(
+                "The object states or probe modes changed since this engine's last "
+                "run (e.g. addProbeModes); create a new GradientEngine."
+            )
+
     def _run_iterations(self):
         """Run `numIterations` with the current settings and a fresh optimizer."""
+        self._check_retained_shapes()
         try:
             self.prepareReconstruction()
             with trange(self.numIterations, desc=type(self).__name__) as self.pbar:

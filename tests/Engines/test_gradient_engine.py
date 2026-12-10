@@ -142,6 +142,24 @@ def test_parameter_traces_start_over_with_the_error_history(engine):
     assert history.history == {}  # no old point shares an iteration with new ones
 
 
+def test_more_probe_modes_need_a_new_engine(engine):
+    engine.device = "cpu"
+    engine.numIterations = 1
+    engine.reconstruct()
+    engine.reconstruction.addProbeModes = 2
+    # The retained one-mode model would overwrite the new modes.
+    with pytest.raises(ValueError, match="create a new GradientEngine"):
+        engine.reconstruct()
+    fresh = GradientEngine(
+        engine.reconstruction, engine.experimentalData, engine.params, engine.monitor
+    )
+    fresh.device = "cpu"
+    fresh.numIterations = 1
+    fresh.reconstruct()
+    assert fresh.model.probe.field.shape[-4] == 2
+    assert engine.reconstruction.probe.shape[2] == 2
+
+
 def test_phase_histories_after_a_classic_engine(engine):
     from PtyLab.Engines.GradientEngine import blind_recipe
 

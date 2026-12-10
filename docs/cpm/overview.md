@@ -112,6 +112,18 @@ The object and probe are 6D arrays of shape `(nlambda, nosm, npsm, nslice, N, N)
 
 Set the first four on the `Reconstruction` before `initializeObjectProbe()` to reconstruct several wavelengths, modes or slices.
 
+To continue a reconstruction with more modes or states, set `reconstruction.addProbeModes` or `reconstruction.addObjectStates`. The current estimate is kept. Then run your reconstruction again. Set `reconstruction.newStateSeed` for a different random start.
+
+```python
+reconstruction.npsm = 1
+reconstruction.initializeObjectProbe()
+engine = mPIE(reconstruction, experimentalData, params, monitor)
+engine.reconstruct()
+
+reconstruction.addProbeModes = 4  # continue with 4 probe modes
+engine.reconstruct()
+```
+
 !!! note
     Polychromatic reconstruction needs `spectralDensity` in the experimental data. Multislice reconstruction needs `nslice > 1` and the `e3PIE` engine; see [example 05](../examples/example_multiSlice.md).
 
