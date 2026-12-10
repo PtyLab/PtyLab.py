@@ -82,6 +82,7 @@ engine.model.probe.mode_powers()  # (nlambda, npsm): sum of |P_m|^2 per mode
 
 - All probe states share one learning rate and one probe scale.
 - States must start different: identical states get identical gradients and stay identical. The small noise from `initializeObjectProbe()` is enough.
+- To add states to a running reconstruction, set `reconstruction.addProbeModes = 4` (or `addObjectStates`) and create a new `GradientEngine`; the old engine keeps its states and refuses to run.
 - Any unitary rotation of the states gives the same intensities. Add `ProbeModeOrthogonalization` to keep them orthogonal and sorted by power, so `mode_powers()` can be compared between runs.
 
 ```python

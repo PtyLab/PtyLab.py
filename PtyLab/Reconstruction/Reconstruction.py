@@ -20,6 +20,56 @@ from PtyLab.utils.gpuUtils import (
 )
 from PtyLab.utils.initializationFunctions import initialProbeOrObject
 
+# Share of the total power the new states get in `addProbeModes` and
+# `addObjectStates`: small enough to keep the fit of the current estimate,
+# large enough for the updates to grow them where the data need it.
+NEW_STATE_POWER = 0.05
+
+
+def add_states(field, axis, count, rng):
+    """
+    Return `field` with `count` states on `axis`, keeping the total power.
+
+    The new states are copies of state 0 with a random phase per pixel; all
+    states are then scaled so that the new ones hold `NEW_STATE_POWER` of the
+    power of each wavelength and slice.
+
+    Args:
+        field (np.ndarray or cp.ndarray):
+            Six-axis object or probe array.
+
+        axis (int):
+            State axis: 1 for object states, 2 for probe modes.
+
+        count (int):
+            Number of states afterwards, larger than `field.shape[axis]`.
+
+        rng (np.random.Generator):
+            Source of the random phases.
+
+    Returns:
+        np.ndarray or cp.ndarray:
+            The field with `count` states, same dtype and array module.
+    """
+    xp = getArrayModule(field)
+    added = count - field.shape[axis]
+    first = xp.take(field, xp.asarray([0]), axis=axis)  # keeps the axis, length 1
+    shape = list(first.shape)
+    shape[axis] = added
+    # Same |.|^2 map as state 0, but the random phase makes the copies nearly
+    # orthogonal to it and to each other. Exact copies would get identical
+    # updates and never separate. Drawn on the host, so CPU and GPU agree.
+    new = first * xp.exp(2j * np.pi * xp.asarray(rng.random(shape)))
+    # Power per wavelength and slice: summed over the states and the frame.
+    axes = (axis, -2, -1)
+    total = xp.sum(xp.abs(field) ** 2, axis=axes, keepdims=True)
+    first_power = xp.sum(xp.abs(first) ** 2, axis=axes, keepdims=True)
+    # Each new state has the power of state 0; give them p * total together,
+    # and the old states the remaining (1 - p) * total.
+    new = new * xp.sqrt(NEW_STATE_POWER * total / (added * first_power))
+    old = field * np.sqrt(1 - NEW_STATE_POWER)
+    return xp.concatenate([old, new], axis=axis).astype(field.dtype)
+
 
 def calculate_pixel_positions(encoder_corrected, dxo, No, Np, asint):
     """
@@ -123,6 +173,12 @@ class Reconstruction(object):
 
         npsm (int):
             Number of probe modes.
+
+        newStateSeed (int or None):
+            Seed of the random phases of the modes and states added by
+            `addProbeModes` and `addObjectStates`. The same seed gives the same
+            result; None gives different phases on every call. It does not touch
+            the global `np.random` state. Initialized to 0.
 
         nslice (int):
             Number of object slices.
@@ -587,6 +643,8 @@ class Reconstruction(object):
         self.nosm = 1
         self.npsm = 1
         self.nslice = 1
+        # seed of addProbeModes / addObjectStates (see add_states)
+        self.newStateSeed = 0
 
         # beam and object purity (# default initial value for plots.)
         self.purityProbe = 1.0
@@ -772,12 +830,16 @@ class Reconstruction(object):
 
     # initialize momentum, called in specific engines with momentum accelaration
     def initializeObjectMomentum(self):
-        """Initialize the object momentum buffer with zeros."""
-        self.objectMomentum = np.zeros_like(self.initialGuessObject)
+        """Initialize the object momentum buffer with zeros, shaped like the object."""
+        # The current object, not initialGuessObject: addObjectStates may have
+        # added states since initialization.
+        self.objectMomentum = np.zeros_like(self.object)
 
     def initializeProbeMomentum(self):
-        """Initialize the probe momentum buffer with zeros."""
-        self.probeMomentum = np.zeros_like(self.initialGuessProbe)
+        """Initialize the probe momentum buffer with zeros, shaped like the probe."""
+        # The current probe, not initialGuessProbe: addProbeModes may have
+        # added modes since initialization.
+        self.probeMomentum = np.zeros_like(self.probe)
 
     def load_object(self, filename):
         """
@@ -863,6 +925,115 @@ class Reconstruction(object):
                 )
         if center_phase:
             self._center_probe_angle()
+
+    @property
+    def addProbeModes(self):
+        r"""
+        Number of probe modes; assign a larger number to continue with more modes.
+
+        Setting `npsm` only takes effect at `initializeObjectProbe()`, which
+        starts over. Assigning `reconstruction.addProbeModes = 4` instead keeps
+        the current probe estimate as mode 1 and adds modes $P_k$,
+        $k = 2, \ldots, $ `npsm`, that are copies of $P_1$ with a random phase
+        $\varphi_k(\mathbf{r})$ per pixel. With $T$ the total power
+        $\sum_m \sum_{\mathbf{r}} |P_m|^2$ and $p = 0.05$ (`NEW_STATE_POWER`),
+
+        $$
+        P_m \leftarrow \sqrt{1 - p}\, P_m, \qquad
+        P_k = \sqrt{\frac{p\,T}{n_{\text{new}}\,T_1}}\; P_1\, e^{i\varphi_k} ,
+        $$
+
+        where $T_1$ is the power of $P_1$ and $n_{\text{new}}$ the number of
+        added modes. The total power stays $T$, for each wavelength and slice.
+        The momentum and buffer arrays of `mPIE` are resized with the probe.
+
+        The random phases come from `newStateSeed` (default 0), so a run is
+        reproducible. Assigning the current number does nothing; before
+        `initializeObjectProbe()` it only sets `npsm`.
+
+        Raises:
+            ValueError:
+                If the number is smaller than the current number of modes.
+            NotImplementedError:
+                For an `OPR` probe stack (`probe_stack`), which holds the modes
+                of every frame.
+
+        Notes:
+            Classic engines take the new modes in their next run. A
+            `GradientEngine` keeps its own copy of the estimates, so create a
+            new one; `engine.reset()` cannot change the number of modes.
+
+        Examples:
+            ```python
+            reconstruction.npsm = 1
+            reconstruction.initializeObjectProbe()
+            mPIE(reconstruction, experimentalData, params, monitor).reconstruct()
+
+            reconstruction.addProbeModes = 4
+            mPIE(reconstruction, experimentalData, params, monitor).reconstruct()
+            ```
+        """
+        return self.npsm
+
+    @addProbeModes.setter
+    def addProbeModes(self, npsm):
+        if getattr(self, "probe_stack", None) is not None:
+            raise NotImplementedError("addProbeModes does not support OPR probe stacks.")
+        if getattr(self, "probe", None) is not None:
+            self._add_states("probe", 2, npsm)  # (nlambda, 1, npsm, nslice, Np, Np)
+            self.shape_P = self.probe.shape
+        self.npsm = npsm
+
+    @property
+    def addObjectStates(self):
+        """
+        Number of object states; assign a larger number to continue with more states.
+
+        The object counterpart of `addProbeModes`: state 1 keeps the current
+        estimate, and the new states are copies of it with a random phase per
+        pixel, together holding 5 % of the power.
+
+        Raises:
+            ValueError:
+                If the number is smaller than the current number of states.
+
+        Examples:
+            ```python
+            reconstruction.addObjectStates = 2
+            ```
+        """
+        return self.nosm
+
+    @addObjectStates.setter
+    def addObjectStates(self, nosm):
+        if getattr(self, "object", None) is not None:
+            self._add_states("object", 1, nosm)  # (nlambda, nosm, 1, nslice, No, No)
+            self.shape_O = self.object.shape
+        self.nosm = nosm
+
+    def _add_states(self, name, axis, count):
+        """Grow `self.<name>` to `count` states and resize its engine buffers."""
+        field = getattr(self, name)
+        if count < field.shape[axis]:
+            raise ValueError(
+                f"{name} has {field.shape[axis]} states; they cannot be reduced to {count}."
+            )
+        if count == field.shape[axis]:
+            return  # so a re-run notebook cell does not add modes twice
+        seed = self.newStateSeed
+        # One stream per (seed, axis, current count): going 1 -> 2 and later
+        # 2 -> 4 modes gives the new modes different phases, reproducibly.
+        rng = np.random.default_rng(
+            None if seed is None else [seed, axis, field.shape[axis]]
+        )
+        setattr(self, name, add_states(field, axis, count, rng))
+        # mPIE keeps a buffer and a momentum of the same shape; restart the
+        # momentum, since the old one belongs to the old states.
+        if getattr(self, name + "Buffer", None) is not None:
+            setattr(self, name + "Buffer", getattr(self, name).copy())
+        if getattr(self, name + "Momentum", None) is not None:
+            xp = getArrayModule(field)
+            setattr(self, name + "Momentum", xp.zeros_like(getattr(self, name)))
 
     def _center_probe_angle(self):
         """

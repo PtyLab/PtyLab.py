@@ -32,6 +32,9 @@ def engine():
     ) = 1
     reconstruction.initialObject = "ones"
     reconstruction.initialProbe = "circ"
+    # The start noise comes from np.random; seed it so the start does not depend
+    # on earlier tests (a few states fail the tight first-Adam-step tolerances).
+    np.random.seed(0)
     reconstruction.initializeObjectProbe()
     rng = np.random.default_rng(42)
     true_object = (0.5 + rng.random((reconstruction.No, reconstruction.No))) * np.exp(
@@ -140,6 +143,24 @@ def test_parameter_traces_start_over_with_the_error_history(engine):
     engine.numIterations = 1
     engine.reconstruct()
     assert history.history == {}  # no old point shares an iteration with new ones
+
+
+def test_more_probe_modes_need_a_new_engine(engine):
+    engine.device = "cpu"
+    engine.numIterations = 1
+    engine.reconstruct()
+    engine.reconstruction.addProbeModes = 2
+    # The retained one-mode model would overwrite the new modes.
+    with pytest.raises(ValueError, match="create a new GradientEngine"):
+        engine.reconstruct()
+    fresh = GradientEngine(
+        engine.reconstruction, engine.experimentalData, engine.params, engine.monitor
+    )
+    fresh.device = "cpu"
+    fresh.numIterations = 1
+    fresh.reconstruct()
+    assert fresh.model.probe.field.shape[-4] == 2
+    assert engine.reconstruction.probe.shape[2] == 2
 
 
 def test_phase_histories_after_a_classic_engine(engine):
