@@ -114,6 +114,8 @@ class GradientEngine(BaseEngine):
             the next classic run; their counterparts are `constraints` and
             `regularizers`. Switches that change the model, the data or what
             is estimated are listed in `unsupportedSettings` and rejected.
+            `intensityConstraint` is not read: `lossFunction` sets the
+            detector model.
 
         monitor (Monitor):
             Monitor used to visualize and report reconstruction progress.
@@ -358,10 +360,6 @@ class GradientEngine(BaseEngine):
             raise ValueError(
                 f"The probe stack has {len(probe.field)} frames but the data have "
                 f"{len(r.positions)}; create a new engine for these data."
-            )
-        if p.intensityConstraint != "standard":
-            raise NotImplementedError(
-                "GradientEngine requires the standard detector constraint setting."
             )
         if p.objectUpdateStart != 1 or p.probeUpdateStart != 1:
             raise NotImplementedError(

@@ -99,7 +99,7 @@ class Params(object):
             Rescale the probe to the power of the brightest frame after each
             iteration. Default `False`.
         TV_autofocus (bool):
-            Refine the sample–detector distance `zo` from a sharpness metric
+            Refine the sample–detector distance $z_o$ from a sharpness metric
             of the object. Default `False`.
         saveMemory (bool):
             Keep one error value per frame instead of a full detector error

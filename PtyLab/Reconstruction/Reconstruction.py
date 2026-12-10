@@ -1418,7 +1418,12 @@ class Reconstruction(object):
         The selected object or probe field is propagated over a range of axial
         positions around the current propagation distance. A focus metric is
         evaluated at each plane and used to compute a momentum-based update of
-        ``zo``.
+        $z_o$. The default total-variation metric follows zPIE.[^loetgering2020zpie]
+
+        [^loetgering2020zpie]: L. Loetgering, M. Du, K. S. E. Eikema, and
+            S. Witte, "zPIE: an autofocusing algorithm for ptychography,"
+            Opt. Lett. 45, 2030 (2020).
+            https://doi.org/10.1364/OL.389492
 
         Args:
             params (Params):

@@ -25,30 +25,30 @@ class ePIE(BaseEngine):
     exit surface wave is formed as
 
     $$
-    \Psi_j = O_j P
+    \psi_j = O_j P
     $$
 
     where $O_j$ is the object patch illuminated by the probe $P$.
 
     After propagation to the detector plane and application of the measured
-    intensity constraint, the corrected exit wave $\Psi'_j$ is propagated
+    intensity constraint, the corrected exit wave $\psi'_j$ is propagated
     back to the object plane. The resulting exit-wave difference is
 
     $$
-    \Delta\Psi_j = \Psi'_j - \Psi_j
+    \Delta\psi_j = \psi'_j - \psi_j
     $$
 
     In the classical single-mode ePIE formulation, the object and probe are
     updated according to
 
     $$
-    O'_j = O_j + \beta_O \frac{P^*}{\max |P|^2}\Delta\Psi_j
+    O'_j = O_j + \beta_O \frac{P^*}{\max |P|^2}\Delta\psi_j
     $$
 
     and
 
     $$
-    P' = P + \beta_P \frac{O_j^*}{\max |O_j|^2}\Delta\Psi_j
+    P' = P + \beta_P \frac{O_j^*}{\max |O_j|^2}\Delta\psi_j
     $$
 
     where $\beta_O$ and $\beta_P$ control the object and probe update step
@@ -125,17 +125,17 @@ class ePIE(BaseEngine):
         probe to form the exit surface wave:
 
         $$
-        \Psi_j = O_j P
+        \psi_j = O_j P
         $$
 
         The exit wave is propagated to the detector plane, constrained by the
         measured diffraction intensity through `intensityProjection()`, and
-        propagated back to obtain an updated exit wave $\Psi'_j$.
+        propagated back to obtain an updated exit wave $\psi'_j$.
 
         The exit-wave correction is
 
         $$
-        \Delta\Psi_j = \Psi'_j - \Psi_j
+        \Delta\psi_j = \psi'_j - \psi_j
         $$
 
         By default, the object is updated using the standard ePIE rule implemented
@@ -233,16 +233,16 @@ class ePIE(BaseEngine):
         For the classical single-mode case, the probe weighting is
 
         $$
-        W_P(x,y) = \frac{P^*(x,y)}{\max_{x,y}|P(x,y)|^2}
+        w_P(x,y) = \frac{P^*(x,y)}{\max_{x,y}|P(x,y)|^2}
         $$
 
         and the object patch is updated according to
 
         $$
-        O'_j = O_j + \beta_O W_P\Delta\Psi_j
+        O'_j = O_j + \beta_O w_P\Delta\psi_j
         $$
 
-        where $O_j$ is the current object patch, $\Delta\Psi_j$ is the
+        where $O_j$ is the current object patch, $\Delta\psi_j$ is the
         exit-wave correction obtained from the detector-plane intensity
         constraint, and $\beta_O$ is `betaObject`.
 
@@ -278,16 +278,16 @@ class ePIE(BaseEngine):
         For the classical single-mode case, the object weighting is
 
         $$
-        W_O(x,y) = \frac{O_j^*(x,y)}{\max_{x,y}|O_j(x,y)|^2}
+        w_O(x,y) = \frac{O_j^*(x,y)}{\max_{x,y}|O_j(x,y)|^2}
         $$
 
         and the probe is updated according to
 
         $$
-        P' = P + \beta_P W_O\Delta\Psi_j
+        P' = P + \beta_P w_O\Delta\psi_j
         $$
 
-        where $O_j$ is the current object patch, $\Delta\Psi_j$ is the
+        where $O_j$ is the current object patch, $\Delta\psi_j$ is the
         exit-wave correction obtained from the detector-plane intensity
         constraint, and $\beta_P$ is `betaProbe`.
 

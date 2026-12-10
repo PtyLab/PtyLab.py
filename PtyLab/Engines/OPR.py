@@ -36,7 +36,7 @@ class OPR(BaseEngine):
     For scan position $j$, the exit surface wave is formed as
 
     $$
-    \Psi_j(\mathbf{r}) = O_j(\mathbf{r}) P_j(\mathbf{r})
+    \psi_j(\mathbf{r}) = O_j(\mathbf{r}) P_j(\mathbf{r})
     $$
 
     where $O_j$ is the object patch illuminated at position $j$ and $P_j$ is
@@ -214,7 +214,7 @@ class OPR(BaseEngine):
         The resulting exit-wave correction
 
         $$
-        \Delta\Psi_j = \Psi'_j - \Psi_j
+        \Delta\psi_j = \psi'_j - \psi_j
         $$
 
         is used to update the object and probe through `objectPatchUpdate()` and
