@@ -27,6 +27,33 @@ from PtyLab.Reconstruction.Reconstruction import Reconstruction
 from PtyLab.utils.gpuUtils import asNumpyArray
 
 
+# Engine settings and their defaults. They used to live in `Params`; a value an
+# old script still sets there is copied onto the engine at creation.
+PURITY_DEFAULTS = {
+    "purityCalibrationTarget": "z",
+    "purityAdaptive": True,
+    "purityMaxEvaluations": 50,
+    "puritySeed": 0,
+    # fixed grid
+    "purityZScanRange": 100e-6,
+    "purityZScanPoints": 11,
+    "purityWavelengthScanRange": 1e-9,
+    "purityWavelengthScanPoints": 11,
+    # adaptive search, z
+    "purityZInitialStep": 200e-6,
+    "purityZStepGrowth": 1.5,
+    "purityZStepShrink": 0.5,
+    "purityZMinStep": 20e-6,
+    "purityZPurityTolerance": 1e-5,
+    # adaptive search, wavelength
+    "purityWavelengthInitialStep": 0.1e-9,
+    "purityWavelengthStepGrowth": 1.5,
+    "purityWavelengthStepShrink": 0.5,
+    "purityWavelengthMinStep": 0.01e-9,
+    "purityWavelengthPurityTolerance": 1e-5,
+}
+
+
 def _resolutionInterval(values, purities):
     """Interval the purity maximum is known to within, from the evaluated points.
 
@@ -231,22 +258,22 @@ class purityPIE(mPIE):
     `λ`.
 
     The calibration target is selected through
-    `params.purityCalibrationTarget`, which can be set to `"z"` or
+    `purityCalibrationTarget`, which can be set to `"z"` or
     `"wavelength"`.
 
     For either calibration target, two search strategies are available:
 
     - Fixed-grid search: evaluates uniformly spaced candidate values over
     a predefined range. Axial-distance scans are controlled by
-    `params.purityZScanRange` and `params.purityZScanPoints`, while
-    wavelength scans are controlled by `params.purityWavelengthScanRange`
-    and `params.purityWavelengthScanPoints`.
+    `purityZScanRange` and `purityZScanPoints`, while
+    wavelength scans are controlled by `purityWavelengthScanRange`
+    and `purityWavelengthScanPoints`.
 
     - Adaptive search: starts from the current parameter estimate,
     determines the direction of increasing probe purity, expands the search
     step while the purity continues to improve, and then refines the search
     around the best candidate using progressively smaller steps. Adaptive
-    search is enabled with `params.purityAdaptive = True`.
+    search is enabled with `purityAdaptive = True`.
 
     Purity-based calibration requires at least two reconstructed probe modes,
     i.e. `reconstruction.npsm >= 2`.
@@ -262,6 +289,26 @@ class purityPIE(mPIE):
             Momentum-accelerated reconstruction engine used for each
             candidate calibration value.
     """
+
+    # scan settings, set by initializePurityParams from PURITY_DEFAULTS
+    purityCalibrationTarget: str
+    purityAdaptive: bool
+    purityMaxEvaluations: int
+    puritySeed: int | None
+    purityZScanRange: float
+    purityZScanPoints: int
+    purityWavelengthScanRange: float
+    purityWavelengthScanPoints: int
+    purityZInitialStep: float
+    purityZStepGrowth: float
+    purityZStepShrink: float
+    purityZMinStep: float
+    purityZPurityTolerance: float
+    purityWavelengthInitialStep: float
+    purityWavelengthStepGrowth: float
+    purityWavelengthStepShrink: float
+    purityWavelengthMinStep: float
+    purityWavelengthPurityTolerance: float
 
     def __init__(
         self,
@@ -285,6 +332,7 @@ class purityPIE(mPIE):
         )
 
         self.name = "purityPIE"
+        self.initializePurityParams()
 
         # showReconstruction writes its verboseLevel = "high" summary through
         # self.pbar.write; purityPIE has no iteration bar of its own, so use
@@ -293,6 +341,48 @@ class purityPIE(mPIE):
 
         # live purity-vs-parameter plot, set up by reconstruct()
         self._scanPlot = None
+
+    def initializePurityParams(self):
+        r"""
+        Set the purity calibration settings to their defaults.
+
+        A value still set on `params` (the old place) is copied over, and
+        `params` warns about it. Set them on the engine instead:
+        `engine.purityCalibrationTarget = "wavelength"`.
+
+        | Setting | Default | Meaning |
+        |---------|---------|---------|
+        | `purityCalibrationTarget` | `"z"` | `"z"` for $z_o$, `"wavelength"` for $\lambda$ |
+        | `purityAdaptive` | `True` | Adaptive search instead of a fixed grid |
+        | `purityMaxEvaluations` | `50` | Most candidate reconstructions |
+        | `puritySeed` | `0` | Seed every candidate starts from; `None` leaves the random state alone |
+
+        Fixed grid (`purityAdaptive = False`): `purityZScanPoints` values in
+        $z_o \in [z_{o,0} - R,\, z_{o,0} + R]$ around the initial $z_{o,0}$,
+        with $R$ = `purityZScanRange`.
+
+        | z setting | Wavelength setting | Default (z / wavelength) |
+        |-----------|--------------------|--------------------------|
+        | `purityZScanRange` | `purityWavelengthScanRange` | `100e-6` / `1e-9` |
+        | `purityZScanPoints` | `purityWavelengthScanPoints` | `11` / `11` |
+
+        Adaptive search: the step $\Delta$ grows ($\Delta \leftarrow g\,\Delta$)
+        while $\mu$ rises and shrinks ($\Delta \leftarrow s\,\Delta$) around the
+        best candidate, until it falls below the minimum step, the gain in
+        $\mu$ falls below the tolerance, or `purityMaxEvaluations` is reached.
+
+        | z setting | Wavelength setting | Default (z / wavelength) | Symbol |
+        |-----------|--------------------|--------------------------|--------|
+        | `purityZInitialStep` | `purityWavelengthInitialStep` | `200e-6` / `0.1e-9` | first $\Delta$ |
+        | `purityZStepGrowth` | `purityWavelengthStepGrowth` | `1.5` | $g$ |
+        | `purityZStepShrink` | `purityWavelengthStepShrink` | `0.5` | $s$ |
+        | `purityZMinStep` | `purityWavelengthMinStep` | `20e-6` / `0.01e-9` | smallest $\Delta$ |
+        | `purityZPurityTolerance` | `purityWavelengthPurityTolerance` | `1e-5` | smallest useful gain in $\mu$ |
+        """
+        # vars() reads what the user set on params without a second warning
+        stored = vars(self.params)
+        for name, default in PURITY_DEFAULTS.items():
+            setattr(self, name, stored.get("_" + name, default))
 
     def reconstruct(
         self,
@@ -337,7 +427,7 @@ class purityPIE(mPIE):
 
         Raises:
             ValueError:
-                If `params.purityCalibrationTarget` is neither `"z"` nor
+                If `purityCalibrationTarget` is neither `"z"` nor
                 `"wavelength"`.
         """
 
@@ -353,14 +443,14 @@ class purityPIE(mPIE):
 
         self.reconstruction.probeBuffer = self.reconstruction.probe.copy()
 
-        target = self.params.purityCalibrationTarget.lower()
+        target = self.purityCalibrationTarget.lower()
 
         # ------------------------------------------------------------------
         # Axial-distance calibration
         # ------------------------------------------------------------------
 
         if target == "z":
-            if self.params.purityAdaptive:
+            if self.purityAdaptive:
                 best_value, best_purity = self.adaptivePurityZScan()
             else:
                 best_value, best_purity = self.purityZScan()
@@ -370,7 +460,7 @@ class purityPIE(mPIE):
         # ------------------------------------------------------------------
 
         elif target == "wavelength":
-            if self.params.purityAdaptive:
+            if self.purityAdaptive:
                 best_value, best_purity = self.adaptivePurityWavelengthScan()
             else:
                 best_value, best_purity = self.purityWavelengthScan()
@@ -382,7 +472,7 @@ class purityPIE(mPIE):
         else:
             raise ValueError(
                 "Unsupported purity calibration target: "
-                f"{self.params.purityCalibrationTarget!r}. "
+                f"{self.purityCalibrationTarget!r}. "
                 "Supported targets are 'z' and 'wavelength'."
             )
 
@@ -545,7 +635,7 @@ class purityPIE(mPIE):
         # every candidate starts from the same random state (initial-guess noise,
         # shuffled scan order, mPIE's random momentum steps), so differences in
         # purity come from the candidate value; the caller's state is restored
-        seed = self.params.puritySeed
+        seed = self.puritySeed
         random_state = np.random.get_state() if seed is not None else None
         if seed is not None:
             np.random.seed(seed)
@@ -673,7 +763,7 @@ class purityPIE(mPIE):
         if not isinstance(self.monitor, Monitor):
             return None
 
-        target = self.params.purityCalibrationTarget.lower()
+        target = self.purityCalibrationTarget.lower()
         if target == "z":
             self._scanInitial = self.reconstruction.zo
             self._scanPlot = _PurityScanLivePlot("z (mm)", 1e3, "mm")
@@ -705,7 +795,7 @@ class purityPIE(mPIE):
             purity (float):
                 Reconstructed probe purity of the candidate.
         """
-        target = self.params.purityCalibrationTarget.lower()
+        target = self.purityCalibrationTarget.lower()
 
         if target == "z":
             self.reconstruction.zo = candidate_reconstruction.zo
@@ -740,7 +830,7 @@ class purityPIE(mPIE):
         )
 
         if self._scanPlot is not None:
-            target = self.params.purityCalibrationTarget.lower()
+            target = self.purityCalibrationTarget.lower()
             value = (
                 candidate_reconstruction.zo
                 if target == "z"
@@ -769,7 +859,7 @@ class purityPIE(mPIE):
         The scan evaluates a uniformly spaced set of candidate sample-to-detector
         distances centered on the current value `reconstruction.zo`. The scan range
         and number of candidate positions are defined by
-        `params.purityZScanRange` and `params.purityZScanPoints`.
+        `purityZScanRange` and `purityZScanPoints`.
 
         Each candidate distance is evaluated using an independent `mPIE`
         reconstruction. The reconstructed probe modes are orthogonalized, and the
@@ -813,9 +903,9 @@ class purityPIE(mPIE):
         self.purityZInitialGuess = z0
 
         z_values = np.linspace(
-            z0 - self.params.purityZScanRange,
-            z0 + self.params.purityZScanRange,
-            self.params.purityZScanPoints,
+            z0 - self.purityZScanRange,
+            z0 + self.purityZScanRange,
+            self.purityZScanPoints,
         )
 
         purity_values = []
@@ -833,7 +923,7 @@ class purityPIE(mPIE):
         tqdm.tqdm.write("Starting purity-based z scan")
         tqdm.tqdm.write(
             f"Initial z = {z0 * 1e3:.6f} mm | "
-            f"range = ±{self.params.purityZScanRange * 1e6:.1f} µm | "
+            f"range = ±{self.purityZScanRange * 1e6:.1f} µm | "
             f"points = {len(z_values)} | "
             f"iterations/z = {self.numIterations}"
         )
@@ -1037,7 +1127,7 @@ class purityPIE(mPIE):
 
         The search starts from the current sample-to-detector distance
         `reconstruction.zo` and evaluates the initial position together with two
-        neighboring candidates separated by `params.purityZInitialStep`.
+        neighboring candidates separated by `purityZInitialStep`.
 
         If the reconstructed probe purity increases toward either side, the search
         continues in that direction while progressively increasing the step size
@@ -1047,7 +1137,7 @@ class purityPIE(mPIE):
         \Delta z_{k+1} = g\,\Delta z_k
         $$
 
-        where `g = params.purityZStepGrowth`.
+        where `g = purityZStepGrowth`.
 
         Once the purity no longer improves significantly, the search switches to a
         local refinement around the best candidate. The step size is progressively
@@ -1057,11 +1147,11 @@ class purityPIE(mPIE):
         \Delta z_{k+1} = s\,\Delta z_k
         $$
 
-        where `s = params.purityZStepShrink`.
+        where `s = purityZStepShrink`.
 
         Refinement continues until the step size falls below
-        `params.purityZMinStep` or the maximum number of candidate evaluations
-        defined by `params.purityMaxEvaluations` is reached. Previously evaluated
+        `purityZMinStep` or the maximum number of candidate evaluations
+        defined by `purityMaxEvaluations` is reached. Previously evaluated
         axial positions are cached and reused.
 
         Each candidate distance is evaluated using an independent `mPIE`
@@ -1095,12 +1185,12 @@ class purityPIE(mPIE):
         z0 = self.reconstruction.zo
         self.purityZInitialGuess = z0
 
-        step = self.params.purityZInitialStep
-        growth = self.params.purityZStepGrowth
-        shrink = self.params.purityZStepShrink
-        min_step = self.params.purityZMinStep
-        purity_tol = self.params.purityZPurityTolerance
-        max_evaluations = self.params.purityMaxEvaluations
+        step = self.purityZInitialStep
+        growth = self.purityZStepGrowth
+        shrink = self.purityZStepShrink
+        min_step = self.purityZMinStep
+        purity_tol = self.purityZPurityTolerance
+        max_evaluations = self.purityMaxEvaluations
 
         evaluated = {}
 
@@ -1385,8 +1475,8 @@ class purityPIE(mPIE):
         Perform a fixed-grid purity-based wavelength calibration.
 
         Candidate wavelengths are evaluated over a uniformly spaced range defined
-        by `params.purityWavelengthScanRange` and
-        `params.purityWavelengthScanPoints`. The wavelength yielding the highest
+        by `purityWavelengthScanRange` and
+        `purityWavelengthScanPoints`. The wavelength yielding the highest
         reconstructed probe purity is retained.
 
         Returns:
@@ -1409,9 +1499,9 @@ class purityPIE(mPIE):
         self.purityWavelengthInitialGuess = wavelength0
 
         wavelength_values = np.linspace(
-            wavelength0 - self.params.purityWavelengthScanRange,
-            wavelength0 + self.params.purityWavelengthScanRange,
-            self.params.purityWavelengthScanPoints,
+            wavelength0 - self.purityWavelengthScanRange,
+            wavelength0 + self.purityWavelengthScanRange,
+            self.purityWavelengthScanPoints,
         )
 
         purity_values = []
@@ -1428,7 +1518,7 @@ class purityPIE(mPIE):
             f"Initial wavelength = "
             f"{wavelength0 * 1e9:.6f} nm | "
             f"range = ±"
-            f"{self.params.purityWavelengthScanRange * 1e9:.4f} nm | "
+            f"{self.purityWavelengthScanRange * 1e9:.4f} nm | "
             f"points = {len(wavelength_values)} | "
             f"iterations/wavelength = {self.numIterations}"
         )
@@ -1653,12 +1743,12 @@ class purityPIE(mPIE):
 
         self.purityWavelengthInitialGuess = wavelength0
 
-        step = self.params.purityWavelengthInitialStep
-        growth = self.params.purityWavelengthStepGrowth
-        shrink = self.params.purityWavelengthStepShrink
-        min_step = self.params.purityWavelengthMinStep
-        purity_tol = self.params.purityWavelengthPurityTolerance
-        max_evaluations = self.params.purityMaxEvaluations
+        step = self.purityWavelengthInitialStep
+        growth = self.purityWavelengthStepGrowth
+        shrink = self.purityWavelengthStepShrink
+        min_step = self.purityWavelengthMinStep
+        purity_tol = self.purityWavelengthPurityTolerance
+        max_evaluations = self.purityMaxEvaluations
 
         evaluated = {}
 

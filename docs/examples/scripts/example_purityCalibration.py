@@ -94,7 +94,7 @@ params.couplingAleph = 1
 
 # %% [markdown]
 # ## Scan settings
-# `purityCalibrationTarget` selects what to calibrate, `"z"` or `"wavelength"`. With `purityAdaptive = True` the scan searches around the initial value instead of evaluating a fixed grid:
+# The scan settings are attributes of the `purityPIE` engine. `purityCalibrationTarget` selects what to calibrate, `"z"` or `"wavelength"`. With `purityAdaptive = True` the scan searches around the initial value instead of evaluating a fixed grid:
 #
 # 1. Evaluate the initial $z_o$ and its two neighbours at $\pm$ `purityZInitialStep`. This first step must be large enough that the purity differs by more than its run-to-run noise; 1 mm works here, while steps of 0.2 mm get lost in the noise near the starting point.
 # 2. Step towards higher purity, growing the step by `purityZStepGrowth` each time, until the purity stops rising by more than `purityZPurityTolerance`.
@@ -103,16 +103,17 @@ params.couplingAleph = 1
 # `purityMaxEvaluations` caps the number of candidates. `puritySeed` makes every candidate start from the same random state, so the candidates differ only in $z_o$. With `purityAdaptive = False`, the scan evaluates `purityZScanPoints` values evenly spread over `purityZScanRange` around the initial value instead.
 
 # %%
-params.purityCalibrationTarget = "z"
-params.purityAdaptive = True
-params.purityMaxEvaluations = 12
-params.puritySeed = 0
+engine = Engines.purityPIE(reconstruction, experimentalData, params, monitor)
+engine.purityCalibrationTarget = "z"
+engine.purityAdaptive = True
+engine.purityMaxEvaluations = 12
+engine.puritySeed = 0
 
-params.purityZInitialStep = 1e-3
-params.purityZStepGrowth = 1.5
-params.purityZStepShrink = 0.5
-params.purityZMinStep = 100e-6
-params.purityZPurityTolerance = 1e-4
+engine.purityZInitialStep = 1e-3
+engine.purityZStepGrowth = 1.5
+engine.purityZStepShrink = 0.5
+engine.purityZMinStep = 100e-6
+engine.purityZPurityTolerance = 1e-4
 
 # %% [markdown]
 # ## Run the calibration
@@ -121,7 +122,6 @@ params.purityZPurityTolerance = 1e-4
 # Each candidate must converge for the comparison to be fair: with too few iterations, the purities mostly reflect how far each run got, and the scan can end far from the true value. Larger mPIE step sizes (`betaObject`, `betaProbe` = 0.5 instead of the default 0.25) let each candidate converge in 150 iterations. Do not start the candidates from a probe reconstructed at the initial guess (`initialProbe = "recon"`) to save iterations: such a probe pulls the scan back towards that guess.
 
 # %%
-engine = Engines.purityPIE(reconstruction, experimentalData, params, monitor)
 engine.numIterations = 150  # mPIE iterations per candidate
 engine.betaObject = 0.5
 engine.betaProbe = 0.5
@@ -196,12 +196,11 @@ print(f"initial wavelength: {initial_wavelength * 1e9:.1f} nm")
 # The wavelength versions of the adaptive settings (`purityWavelengthInitialStep`, `purityWavelengthStepGrowth`, `purityWavelengthStepShrink`, `purityWavelengthMinStep`, `purityWavelengthPurityTolerance`) mirror the $z_o$ ones, for when the purity curve is smooth enough.
 
 # %%
-params.purityCalibrationTarget = "wavelength"
-params.purityAdaptive = False
-params.purityWavelengthScanRange = 24e-9  # scan initial +/- 24 nm
-params.purityWavelengthScanPoints = 13  # 4 nm spacing
-
 engine = Engines.purityPIE(reconstruction, experimentalData, params, monitor)
+engine.purityCalibrationTarget = "wavelength"
+engine.purityAdaptive = False
+engine.purityWavelengthScanRange = 24e-9  # scan initial +/- 24 nm
+engine.purityWavelengthScanPoints = 13  # 4 nm spacing
 engine.numIterations = 150
 engine.betaObject = 0.5
 engine.betaProbe = 0.5

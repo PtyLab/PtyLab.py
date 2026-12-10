@@ -48,6 +48,34 @@ def _deprecated_param(name, hint=""):
     return property(get, set)
 
 
+def _moved_to_purityPIE(name):
+    """Property for a purity setting that moved to the `purityPIE` engine.
+
+    Reading or setting it raises a `DeprecationWarning`. A value set here lives
+    in `_<name>` and is copied onto the engine when `purityPIE` is created.
+    """
+    message = (
+        f"`params.{name}` moved to the purityPIE engine and will be removed "
+        f"from Params in version 0.5.0. Set `engine.{name}` instead."
+    )
+    private = "_" + name
+
+    def get(self):
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        if hasattr(self, private):
+            return getattr(self, private)
+        # imported here: purityPIE imports Params
+        from PtyLab.Engines.purityPIE import PURITY_DEFAULTS
+
+        return PURITY_DEFAULTS[name]
+
+    def set(self, value):
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        setattr(self, private, value)
+
+    return property(get, set)
+
+
 class Params(object):
     r"""
     Settings shared by all reconstruction engines.
@@ -236,37 +264,9 @@ class Params(object):
         # map a change in positions to a change in z. Experimental, do not use
         self.map_position_to_z_change = False
 
-        # purity based Zscan
-        self.purityCalibrationTarget = "z"  # aternatively wavelength
-
-        self.purityWavelengthScanRange = 1e-9
-        self.purityWavelengthScanPoints = 11
-        self.purityWavelengthScanPlot = True
-
-        self.purityZScanRange = 100e-6
-        self.purityZScanPoints = 11
-        self.purityZScanPlot = True
-
-        # Shared adaptive-scan settings
-        self.purityAdaptive = True
-        self.purityMaxEvaluations = 50
-        # random seed every purity candidate starts from, so candidates differ only
-        # in the calibrated value; None leaves the random state as it is
-        self.puritySeed = 0
-
-        # z-specific adaptive settings
-        self.purityZInitialStep = 200e-6
-        self.purityZStepGrowth = 1.5
-        self.purityZStepShrink = 0.5
-        self.purityZMinStep = 20e-6
-        self.purityZPurityTolerance = 1e-5
-
-        # wavelength-specific adaptive settings
-        self.purityWavelengthInitialStep = 0.1e-9
-        self.purityWavelengthStepGrowth = 1.5
-        self.purityWavelengthStepShrink = 0.5
-        self.purityWavelengthMinStep = 0.01e-9
-        self.purityWavelengthPurityTolerance = 1e-5
+        # purityPIE scan plots: unused, deprecated
+        self._purityZScanPlot = True
+        self._purityWavelengthScanPlot = True
 
         # Default values of all OPR parameters
         # Index of the incoherent probe modes that are linked in a subspace.
@@ -321,6 +321,30 @@ class Params(object):
         "OPRP", "Use the `OPR` engine for a probe that varies across the scan."
     )
     SHG_probe = _deprecated_param("SHG_probe")
+    purityZScanPlot = _deprecated_param("purityZScanPlot")
+    purityWavelengthScanPlot = _deprecated_param("purityWavelengthScanPlot")
+
+    # moved to the purityPIE engine; set them as `engine.<name>`
+    purityCalibrationTarget = _moved_to_purityPIE("purityCalibrationTarget")
+    purityAdaptive = _moved_to_purityPIE("purityAdaptive")
+    purityMaxEvaluations = _moved_to_purityPIE("purityMaxEvaluations")
+    puritySeed = _moved_to_purityPIE("puritySeed")
+    purityZScanRange = _moved_to_purityPIE("purityZScanRange")
+    purityZScanPoints = _moved_to_purityPIE("purityZScanPoints")
+    purityWavelengthScanRange = _moved_to_purityPIE("purityWavelengthScanRange")
+    purityWavelengthScanPoints = _moved_to_purityPIE("purityWavelengthScanPoints")
+    purityZInitialStep = _moved_to_purityPIE("purityZInitialStep")
+    purityZStepGrowth = _moved_to_purityPIE("purityZStepGrowth")
+    purityZStepShrink = _moved_to_purityPIE("purityZStepShrink")
+    purityZMinStep = _moved_to_purityPIE("purityZMinStep")
+    purityZPurityTolerance = _moved_to_purityPIE("purityZPurityTolerance")
+    purityWavelengthInitialStep = _moved_to_purityPIE("purityWavelengthInitialStep")
+    purityWavelengthStepGrowth = _moved_to_purityPIE("purityWavelengthStepGrowth")
+    purityWavelengthStepShrink = _moved_to_purityPIE("purityWavelengthStepShrink")
+    purityWavelengthMinStep = _moved_to_purityPIE("purityWavelengthMinStep")
+    purityWavelengthPurityTolerance = _moved_to_purityPIE(
+        "purityWavelengthPurityTolerance"
+    )
 
     @property
     def gpuSwitch(self):
