@@ -76,7 +76,6 @@ nav:
     - Monitoring: api/monitoring.md
     - Operators: api/operators.md
     - Parameters: api/parameters.md
-    - Probe Engines: api/probe-engines.md
     - Reconstruction: api/reconstruction.md
     - Regularizers: api/regularizers.md
     - Input and Output: api/io.md

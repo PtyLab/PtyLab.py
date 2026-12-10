@@ -25,7 +25,6 @@ flowchart LR
 | [Engines](engines.md) | `BaseEngine` and every engine: ePIE, mPIE, purityPIE, zPIE, aPIE, e3PIE, OPR, qNewton, mqNewton |
 | [Gradient Engine](gradient-engine.md) | `GradientEngine` (optional PyTorch): model, propagation, losses, regularizers, constraints, phases and batching |
 | [Operators](operators.md) | Propagation between the sample and the detector (Fraunhofer, Fresnel, ASP, scaled ASP) |
-| [Probe Engines](probe-engines.md) | Probe representations (standard, OPR) |
 | [Regularizers](regularizers.md) | Focus metrics and total variation (TV) helpers |
 | [Monitoring](monitoring.md) | `Monitor` and `DummyMonitor`: live plots during the reconstruction |
 | [Grid Generation](grid-generation.md) | Fermat spiral scan grids and scan path ordering |
