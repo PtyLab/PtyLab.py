@@ -3,6 +3,7 @@ Differentiable ptychography engine with PyTorch, built on
 `BaseEngine`.
 """
 
+import warnings
 from collections.abc import Callable, Mapping
 from numbers import Integral, Real
 from typing import TYPE_CHECKING, Any, Literal
@@ -108,8 +109,11 @@ class GradientEngine(BaseEngine):
             Experimental diffraction data and acquisition geometry.
 
         params (Params):
-            Reconstruction parameters. Switches the engine does not support
-            are listed in `unsupportedSettings` and rejected.
+            Reconstruction parameters. Classic after-update constraints, listed
+            in `ignoredSettings`, are skipped with a warning and left on for
+            the next classic run; their counterparts are `constraints` and
+            `regularizers`. Switches that change the model, the data or what
+            is estimated are listed in `unsupportedSettings` and rejected.
 
         monitor (Monitor):
             Monitor used to visualize and report reconstruction progress.
@@ -232,36 +236,43 @@ class GradientEngine(BaseEngine):
         ```
     """
 
+    # Classic steps between updates (BaseEngine.applyConstraints) or details of
+    # the classic update rules. They do not change the forward model, so they are
+    # skipped with a warning and stay on in params for the next classic run.
     # momentumAcceleration is not listed: mPIE switches it on in the shared
-    # params, and the optimizer here has momentum of its own, so it is ignored.
-    unsupportedSettings = (
-        "objectTVregSwitch",
-        "FourierMaskSwitch",
-        "CPSCswitch",
+    # params, and the optimizer here has momentum of its own.
+    ignoredSettings = (
         "orthogonalizationSwitch",
-        "objectSmoothenessSwitch",
-        "absObjectSwitch",
-        "objectContrastSwitch",
-        "probeSmoothenessSwitch",
-        "probeBoundary",
-        "absorbingProbeBoundary",
         "probePowerCorrectionSwitch",
         "probeSpectralPowerCorrectionSwitch",
         "modulusEnforcedProbeSwitch",
+        "comStabilizationSwitch",
+        "probeBoundary",
+        "absorbingProbeBoundary",
+        "probeSmoothenessSwitch",
+        "objectSmoothenessSwitch",
+        "absObjectSwitch",
         "absProbeSwitch",
+        "objectContrastSwitch",
         "couplingSwitch",
         "binaryProbeSwitch",
+        "l2reg",
+        "objectTVregSwitch",
+        "weigh_probe_updates_by_intensity",
+        "adaptiveMomentumAcceleration",
+    )
+    # Switches that change the forward model or the data, or estimate a quantity
+    # (positions, zo); ignoring them would silently change the result.
+    unsupportedSettings = (
+        "CPSCswitch",
+        "FourierMaskSwitch",
         "backgroundModeSwitch",
-        "comStabilizationSwitch",
+        "adaptiveDenoisingSwitch",
         "PSDestimationSwitch",
         "positionCorrectionSwitch",
-        "adaptiveDenoisingSwitch",
-        "l2reg",
         "TV_autofocus",
         "OPRP",
         "SHG_probe",
-        "adaptiveMomentumAcceleration",
-        "weigh_probe_updates_by_intensity",
     )
     supportedPropagators = ("Fraunhofer", "Fresnel", "ASP", "scaledASP")
 
@@ -351,10 +362,6 @@ class GradientEngine(BaseEngine):
                 f"The probe stack has {len(probe.field)} frames but the data have "
                 f"{len(r.positions)}; create a new engine for these data."
             )
-        if p.fftshiftSwitch or p.fftshiftFlag:
-            raise NotImplementedError(
-                "GradientEngine requires centered data and fftshiftSwitch = False."
-            )
         if p.intensityConstraint != "standard":
             raise NotImplementedError(
                 "GradientEngine requires the standard detector constraint setting."
@@ -367,6 +374,16 @@ class GradientEngine(BaseEngine):
         if enabled:
             raise NotImplementedError(
                 "GradientEngine does not support: " + ", ".join(enabled)
+            )
+        ignored = [name for name in self.ignoredSettings if getattr(p, name, False)]
+        if ignored:
+            # stacklevel 5 points at the caller of reconstruct(); Python then
+            # shows the warning once per calling line, not on every run.
+            warnings.warn(
+                "GradientEngine ignores the classic constraints "
+                + ", ".join(ignored)
+                + "; use engine.constraints and engine.regularizers instead.",
+                stacklevel=5,
             )
         # functools.partial keeps bound arguments in .keywords; the engine's
         # read_out_sigma would silently override the loss's.
@@ -788,6 +805,18 @@ class GradientEngine(BaseEngine):
         if getattr(self.params, "gpuFlag", 0):
             self._move_data_to_cpu()
             self.params.gpuFlag = 0
+        # params.fftshiftSwitch is ignored too: it only speeds up the classic
+        # engines, and this engine works in the centered order. Data a classic
+        # run left in FFT order (fftshiftFlag = 1) are shifted back with the
+        # classic _checkFFT; the switch stays as is, so the next classic run
+        # shifts them again.
+        if self.params.fftshiftFlag:
+            switch = self.params.fftshiftSwitch
+            self.params.fftshiftSwitch = False  # _checkFFT un-shifts when off
+            try:
+                self._checkFFT()
+            finally:
+                self.params.fftshiftSwitch = switch
         self.validateSettings()
         # Drop the previous run's copy first, so a later phase never holds
         # two copies of the data or places them by the memory the old one used.
@@ -810,6 +839,11 @@ class GradientEngine(BaseEngine):
         # join both on one plot.
         if not isinstance(getattr(self.reconstruction, "error", None), list):
             self.reconstruction.error = []
+            # The monitor's purity/zo traces use len(error) as iteration axis,
+            # so they start over too; else the new points overlap the old ones.
+            history = getattr(self.monitor, "parameterHistoryMonitor", None)
+            if history is not None:
+                history.clear()
         # None is split_indices' whole-scan batch.
         self.effectiveBatchSize = (
             None if _is_full_batch(self.batchSize) else self.batchSize

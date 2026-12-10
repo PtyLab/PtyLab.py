@@ -81,8 +81,7 @@ def test_reconstruction_reduces_loss_and_preserves_numpy_api(engine, tmp_path):
     "name,value",
     [
         ("propagator", "polychromeASP"),
-        ("comStabilizationSwitch", True),
-        ("fftshiftSwitch", True),
+        ("CPSCswitch", True),
         ("positionCorrectionSwitch", True),
     ],
 )
@@ -90,6 +89,16 @@ def test_unsupported_settings_fail_explicitly(engine, name, value):
     setattr(engine.params, name, value)
     with pytest.raises(NotImplementedError):
         engine.reconstruct()
+
+
+def test_classic_constraints_are_skipped_with_a_warning(engine):
+    engine.params.orthogonalizationSwitch = True
+    engine.params.couplingSwitch = True
+    engine.numIterations = 1
+    with pytest.warns(UserWarning, match="orthogonalizationSwitch, couplingSwitch"):
+        engine.reconstruct()
+    # Left on in params, for the next classic run.
+    assert engine.params.orthogonalizationSwitch and engine.params.couplingSwitch
 
 
 def _run_mpie(engine, iterations):
@@ -120,6 +129,19 @@ def test_error_history_starts_over_after_a_classic_engine(engine):
     assert len(engine.reconstruction.error) == 6
 
 
+def test_parameter_traces_start_over_with_the_error_history(engine):
+    from PtyLab.Monitor.Plots import ParameterHistoryPlot
+
+    history = engine.monitor.parameterHistoryMonitor = ParameterHistoryPlot()
+    # As a classic run leaves it: purity recorded at iterations len(error).
+    for it in (10, 20):
+        history.record(it, {"purity [%]": {"probe": 90.0 + it}})
+    engine.reconstruction.error = np.ones(20)
+    engine.numIterations = 1
+    engine.reconstruct()
+    assert history.history == {}  # no old point shares an iteration with new ones
+
+
 def test_phase_histories_after_a_classic_engine(engine):
     from PtyLab.Engines.GradientEngine import blind_recipe
 
@@ -128,6 +150,21 @@ def test_phase_histories_after_a_classic_engine(engine):
     errors = [entry["error"] for entry in history]
     assert [len(e) for e in errors] == [2, 8]
     assert errors[0] + errors[1] == engine.reconstruction.error
+
+
+def test_fftshift_switch_is_ignored_and_centered_data_come_back(engine):
+    centered = engine.experimentalData.ptychogram.copy()
+    engine.params.fftshiftSwitch = True  # a classic-engine speed switch
+    _run_mpie(engine, 1)
+    assert engine.params.fftshiftFlag  # mPIE left the data in FFT order
+    engine.numIterations = 2
+    engine.reconstruct()
+    assert not engine.params.fftshiftFlag
+    assert engine.params.fftshiftSwitch  # left as is, for the classic engines
+    np.testing.assert_array_equal(np.asarray(engine.experimentalData.ptychogram), centered)
+    # The next classic run shifts the data again, as usual.
+    _run_mpie(engine, 1)
+    assert engine.params.fftshiftFlag
 
 
 def test_gpu_switch_is_ignored_and_cupy_data_come_back(engine):

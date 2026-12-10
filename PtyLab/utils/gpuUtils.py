@@ -82,8 +82,9 @@ def transfer_fields_to_gpu(
     :return:
     """
     for field in fields:
-        if hasattr(self, field):  # This field is defined
-            # move it to the CPU
+        # Unset optional fields (e.g. emptyBeam) stay None; cp.array(None)
+        # would turn them into 0-d object arrays.
+        if getattr(self, field, None) is not None:
             attribute = getattr(self, field)
             try:
                 setattr(self, field, asCupyArray(attribute, dtype=dtype))
@@ -92,7 +93,7 @@ def transfer_fields_to_gpu(
                 raise
             logger.debug(f"Moved {field} to GPU")
         else:
-            logger.debug(f"Skipped {field} as it is not defined")
+            logger.debug(f"Skipped {field} as it is not set")
 
 
 def transfer_fields_to_cpu(self: object, fields: list[str], logger: logging.Logger):
@@ -104,10 +105,9 @@ def transfer_fields_to_cpu(self: object, fields: list[str], logger: logging.Logg
     :return:
     """
     for field in fields:
-        if hasattr(self, field):  # This field is defined
-            # move it to the CPU
+        if getattr(self, field, None) is not None:  # unset fields stay None
             attribute = getattr(self, field)
             setattr(self, field, asNumpyArray(attribute))
             logger.debug(f"Moved {field} to CPU")
         else:
-            logger.debug(f"Skipped {field} as it is not defined")
+            logger.debug(f"Skipped {field} as it is not set")
