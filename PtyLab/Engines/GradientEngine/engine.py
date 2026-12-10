@@ -259,7 +259,6 @@ class GradientEngine(BaseEngine):
         "l2reg",
         "objectTVregSwitch",
         "weigh_probe_updates_by_intensity",
-        "adaptiveMomentumAcceleration",
     )
     # Switches that change the forward model or the data, or estimate a quantity
     # (positions, zo); ignoring them would silently change the result.
@@ -271,8 +270,6 @@ class GradientEngine(BaseEngine):
         "PSDestimationSwitch",
         "positionCorrectionSwitch",
         "TV_autofocus",
-        "OPRP",
-        "SHG_probe",
     )
     supportedPropagators = ("Fraunhofer", "Fresnel", "ASP", "scaledASP")
 

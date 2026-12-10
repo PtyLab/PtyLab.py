@@ -199,8 +199,6 @@ class BaseEngine(object):
             + (" on the GPU" if self.params.gpuFlag else " on the CPU")
         )
 
-        # self.reconstruction.probe_storage.push(self.reconstruction.probe, 0, self.experimentalData.ptychogram.shape[0])
-
     def _setCPSC(self):
         """
         Configure the constrained-pixel-sum (CPSC) model.
@@ -2245,9 +2243,6 @@ class BaseEngine(object):
                 allmerits=allmerits,
             )
 
-        # if self.params.OPRP and loop % self.params.OPRP_tsvd_interval == 0:
-        #     self.reconstruction.probe_storage.tsvd()
-
     def orthogonalization(self):
         r"""
         Orthogonalize mixed-state probe or object modes.
@@ -2345,7 +2340,6 @@ class BaseEngine(object):
 
                         # if self.comStabilizationSwitch:
                         #     self.comStabilization()
-            # self.reconstruction.probe_storage.push(self.reconstruction.probe, None, len(self.experimentalData.ptychogram), force=True)
 
         elif self.reconstruction.nosm > 1:
             # orthogonalize the object for each wavelength and each slice
@@ -2451,9 +2445,6 @@ class BaseEngine(object):
         # print('Center of mass:', yc, xc)
         # shift only if necessary
         if xc**2 + yc**2 > 1:
-            # self.reconstruction.probe_storage._push_hard(self.reconstruction.probe, 100)
-            # self.reconstruction.probe_storage.roll(-yc, -xc)
-
             # shift probe
             self.reconstruction.probe = xp.roll(
                 self.reconstruction.probe, (-yc, -xc), axis=(-2, -1)
@@ -2540,10 +2531,6 @@ class BaseEngine(object):
             )
 
         self.detector2object()
-
-        if self.params.OPRP:
-            pass
-            # self.probes.append(self.reconstruction.esw.reshape(-))
 
         self.reconstruction.probe = self.reconstruction.esw
 

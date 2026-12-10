@@ -149,11 +149,6 @@ class ePIE(BaseEngine):
 
         The probe is updated using `probeUpdate()` after each object update.
 
-        If `params.OPRP` is enabled, position-dependent probe estimates are
-        retrieved from `reconstruction.probe_storage` before each scan-position
-        update and stored again after the probe update. Without OPRP, a shared
-        probe estimate is updated sequentially across all scan positions.
-
         After all scan positions in an iteration have been processed,
         `getErrorMetrics()` evaluates the reconstruction error,
         `applyConstraints()` applies the enabled reconstruction constraints and
@@ -181,19 +176,8 @@ class ePIE(BaseEngine):
         for loop in self.pbar:
             # set position order
             self.setPositionOrder()
-            if self.params.OPRP:
-                # make the initial guess the default storage
-                self.reconstruction.probe_storage.push(
-                    self.reconstruction.probe,
-                    0,
-                    self.experimentalData.ptychogram.shape[0],
-                )
             for positionLoop, positionIndex in enumerate(self.positionIndices):
                 # get object patch
-                if self.params.OPRP:
-                    self.reconstruction.probe = self.reconstruction.probe_storage.get(
-                        positionIndex
-                    )
                 row, col = self.reconstruction.positions[positionIndex]
                 sy = slice(row, row + self.reconstruction.Np)
                 sx = slice(col, col + self.reconstruction.Np)
@@ -226,12 +210,6 @@ class ePIE(BaseEngine):
 
                 # probe update
                 self.reconstruction.probe = self.probeUpdate(objectPatch, DELTA)
-                if self.params.OPRP:
-                    self.reconstruction.probe_storage.push(
-                        self.reconstruction.probe,
-                        positionIndex,
-                        self.experimentalData.ptychogram.shape[0],
-                    )
                 yield loop, positionLoop
 
             # get error metric
