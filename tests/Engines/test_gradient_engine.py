@@ -32,6 +32,9 @@ def engine():
     ) = 1
     reconstruction.initialObject = "ones"
     reconstruction.initialProbe = "circ"
+    # The start noise comes from np.random; seed it so the start does not depend
+    # on earlier tests (a few states fail the tight first-Adam-step tolerances).
+    np.random.seed(0)
     reconstruction.initializeObjectProbe()
     rng = np.random.default_rng(42)
     true_object = (0.5 + rng.random((reconstruction.No, reconstruction.No))) * np.exp(
