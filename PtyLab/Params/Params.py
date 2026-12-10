@@ -27,14 +27,89 @@ def _check_gpu_availability(verbose=False):
         return False
 
 
-class Params(object):
+def _deprecated_param(name, hint=""):
+    """Property for a setting that no longer has an effect.
+
+    Reading or setting it raises a `DeprecationWarning`; the value lives in
+    `_<name>`, so old scripts that set it still run. The property has no
+    docstring, so it stays out of the API docs.
     """
-    Some settings are shared in between different optimizers, such as the type of propagatorType that you intend to use,
-    if you want to use probe orthogonalization, etc. These are stored in the reconstruction_parameters object.
+    message = f"`params.{name}` is deprecated and has no effect. {hint}".strip()
+    private = "_" + name
 
-    This ensures that code like this will work as expected:
+    def get(self):
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        return getattr(self, private)
 
-    optimizer1 = optimizers.
+    def set(self, value):
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        setattr(self, private, value)
+
+    return property(get, set)
+
+
+class Params(object):
+    r"""
+    Settings shared by all reconstruction engines.
+
+    One `Params` object is passed to the `Reconstruction` and to the engine.
+    Its switches choose the propagator, the detector intensity constraint, the
+    probe and object constraints run by `BaseEngine.applyConstraints()`,
+    position correction, autofocus and GPU use. Engine-specific step sizes,
+    such as `betaObject` or `frictionM`, are attributes of the engine instead.
+
+    Every setting, with its default and the equation it computes, is listed in
+    the [Parameter Reference](../cpm/configuration.md) of the User Guide.
+
+    Example:
+        ```python
+        from PtyLab import Params
+
+        params = Params()
+        params.propagatorType = "ASP"
+        params.orthogonalizationSwitch = True
+        params.orthogonalizationFrequency = 10
+        ```
+
+    Attributes:
+        propagatorType (str):
+            Propagator from sample to detector: `"Fraunhofer"` (default),
+            `"Fresnel"`, `"ASP"`, `"scaledASP"` or a polychromatic variant.
+            `propagator` is an alias.
+        fftshiftSwitch (bool):
+            Store detector data in FFT order to skip the shifts around each
+            FFT. Not allowed with `"ASP"` and `"scaledASP"`. Default `False`.
+        intensityConstraint (str):
+            Rule that rescales the detector field, $\Psi' = f\,\Psi$. For
+            `"standard"` (default), $f = \sqrt{I_{\mathrm{m}} / (I_{\mathrm{e}} + \epsilon)}$.
+            Also `"poisson"`, `"exponential"`, `"fluctuation"` and
+            `"interferometric"`.
+        positionOrder (str):
+            Order of the scan positions in each iteration: `"random"`
+            (default), `"sequential"` or `"NA"` (closest to the scan centre
+            first, for FPM).
+        orthogonalizationSwitch (bool):
+            Orthogonalize the mixed-state modes every
+            `orthogonalizationFrequency` iterations (default 10). Default
+            `False`.
+        positionCorrectionSwitch (bool):
+            Refine the scan positions during `mPIE` and `mqNewton`. Default
+            `False`.
+        probePowerCorrectionSwitch (bool):
+            Rescale the probe to the power of the brightest frame after each
+            iteration. Default `False`.
+        TV_autofocus (bool):
+            Refine the sample–detector distance `zo` from a sharpness metric
+            of the object. Default `False`.
+        saveMemory (bool):
+            Keep one error value per frame instead of a full detector error
+            map per frame. Default `False`.
+
+    Note:
+        Engines write to some fields: `mPIE` and `mqNewton` set
+        `momentumAcceleration`, and `fftshiftFlag` records whether the data
+        are shifted. Give each run its own copy (`copy.deepcopy(params)`)
+        when you compare engines with the same settings.
     """
 
     # Set by the engines when the data are moved to the GPU; absent until then.
@@ -66,7 +141,11 @@ class Params(object):
         self.intensityConstraint = "standard"  # standard or sigmoid
         self.propagatorType = "Fraunhofer"  # 'Fresnel' 'ASP'
         self.momentumAcceleration = False  # default False, it is turned on in the individual Engines that use momentum
-        self.adaptiveMomentumAcceleration = False  # default False, it is turned on in the individual Engines that use momentum
+        # Deprecated settings, see the properties below. Set the private names so
+        # creating Params does not warn.
+        self._adaptiveMomentumAcceleration = False
+        self._OPRP = False
+        self._SHG_probe = False
 
         ## Specific reconstruction settings that are the same for all Engines
         self._gpuSwitch = _check_gpu_availability(verbose=True)
@@ -100,7 +179,9 @@ class Params(object):
         )
         self.absorbingProbeBoundaryAleph = 5e-2
         self.probePowerCorrectionSwitch = False  # probe normalization to measured PSD
-        self.probeSpectralPowerCorrectionSwitch = False  # probe normalization from experimentalData.probeSpectralPower
+        self.probeSpectralPowerCorrectionSwitch = (
+            False  # probe normalization from experimentalData.probeSpectralPower
+        )
         self.modulusEnforcedProbeSwitch = False  # enforce empty beam
 
         self.absProbeSwitch = False  # force the probe to be abs-only
@@ -125,7 +206,7 @@ class Params(object):
         self.l2reg_object_aleph = 0.001
 
         # autofocusing
-        # Wether or not to perform TV autofocusing
+        # Whether or not to perform TV autofocusing
         self.TV_autofocus = False
         # what to focus: can be 'TV', 'std', 'min_std', or a callable
         self.TV_autofocus_metric = "TV"
@@ -186,9 +267,6 @@ class Params(object):
         self.purityWavelengthStepShrink = 0.5
         self.purityWavelengthMinStep = 0.01e-9
         self.purityWavelengthPurityTolerance = 1e-5
-    
-
-        self.OPRP = False
 
         # Default values of all OPR parameters
         # Index of the incoherent probe modes that are linked in a subspace.
@@ -226,9 +304,6 @@ class Params(object):
         # If set True only slowly changing probes are allowed
         self.OPR_neighbor_constraint = False
 
-        # SHG stuff
-        self.SHG_probe = False
-
     @property
     def propagator(self):
         """Alias for propagatorType."""
@@ -239,29 +314,26 @@ class Params(object):
         """Alias for propagatorType."""
         self.propagatorType = value
 
-    # Deprecated: unused and has no effect. Kept for backward compatibility.
-    # No docstring on purpose, so it stays out of the API docs.
-    @property
-    def TV_autofocus_aleph(self):
-        warnings.warn(
-            "`params.TV_autofocus_aleph` is deprecated and has no effect.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self._TV_autofocus_aleph
-
-    @TV_autofocus_aleph.setter
-    def TV_autofocus_aleph(self, value):
-        warnings.warn(
-            "`params.TV_autofocus_aleph` is deprecated and has no effect.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self._TV_autofocus_aleph = value
+    # Deprecated: no engine reads them. Kept so old scripts still run.
+    TV_autofocus_aleph = _deprecated_param("TV_autofocus_aleph")
+    adaptiveMomentumAcceleration = _deprecated_param("adaptiveMomentumAcceleration")
+    OPRP = _deprecated_param(
+        "OPRP", "Use the `OPR` engine for a probe that varies across the scan."
+    )
+    SHG_probe = _deprecated_param("SHG_probe")
 
     @property
     def gpuSwitch(self):
-        """Get the GPU switch state."""
+        """
+        Run the classic engines on the GPU with CuPy.
+
+        Defaults to `True` when CuPy finds a CUDA GPU, otherwise `False`.
+        `GradientEngine` ignores it and uses `engine.device`.
+
+        Raises:
+            AttributeError: If set to `True` while CuPy or a usable GPU is
+                missing.
+        """
         return self._gpuSwitch
 
     @gpuSwitch.setter
