@@ -998,12 +998,84 @@ class Reconstruction(object):
             None if seed is None else [seed, axis, field.shape[axis]]
         )
         setattr(self, name, add_states(field, axis, count, rng))
+        self._reset_engine_buffers(name)
+
+    @property
+    def addObjectSlices(self):
+        r"""
+        Number of object slices; assign a larger number to continue with more slices.
+
+        The multislice counterpart of `addProbeModes`, for `e3PIE`. Setting
+        `nslice` only takes effect at `initializeObjectProbe()`, which starts
+        over. Assigning `reconstruction.addObjectSlices = 2` instead keeps the
+        current object as slice 1 and adds slices that start fully
+        transparent, $O = 1$. The probe has one entry per slice; the new
+        entries are copies of the last one, and `e3PIE` replaces them with the
+        wave propagated to each slice. The momentum and buffer arrays of
+        `mPIE` are resized with the object and probe.
+
+        Set the slice distance `dz` and the refractive index `refrIndex`
+        before creating the `e3PIE` engine, which computes the propagator
+        between slices from them. Assigning the current number does nothing;
+        before `initializeObjectProbe()` it only sets `nslice`.
+
+        Raises:
+            ValueError:
+                If the number is smaller than the current number of slices.
+            NotImplementedError:
+                For an `OPR` probe stack (`probe_stack`).
+
+        Examples:
+            ```python
+            mPIE(reconstruction, experimentalData, params, monitor).reconstruct()
+
+            reconstruction.dz = 1e-3        # distance between the slices
+            reconstruction.refrIndex = 1.0  # medium between the slices
+            reconstruction.addObjectSlices = 2
+            e3PIE(reconstruction, experimentalData, params, monitor).reconstruct()
+            ```
+        """
+        return self.nslice
+
+    @addObjectSlices.setter
+    def addObjectSlices(self, nslice):
+        if getattr(self, "probe_stack", None) is not None:
+            raise NotImplementedError(
+                "addObjectSlices does not support OPR probe stacks."
+            )
+        field = getattr(self, "object", None)
+        if field is not None:
+            current = field.shape[3]
+            if nslice < current:
+                raise ValueError(
+                    f"object has {current} slices; they cannot be reduced to {nslice}."
+                )
+            if nslice == current:
+                return  # so a re-run notebook cell does not add slices twice
+            xp = getArrayModule(field)
+            added = nslice - current
+            # new object slices: transparent, (nlambda, nosm, 1, added, No, No)
+            ones = xp.ones((*field.shape[:3], added, *field.shape[4:]), field.dtype)
+            self.object = xp.concatenate([field, ones], axis=3)
+            # new probe entries: copies of the last slice, (nlambda, 1, npsm, added, Np, Np)
+            last = self.probe[:, :, :, -1:]
+            self.probe = xp.concatenate(
+                [self.probe, xp.repeat(last, added, axis=3)], axis=3
+            )
+            self.shape_O = self.object.shape
+            self.shape_P = self.probe.shape
+            self._reset_engine_buffers("object")
+            self._reset_engine_buffers("probe")
+        self.nslice = nslice
+
+    def _reset_engine_buffers(self, name):
+        """Resize the mPIE buffer and momentum of `self.<name>` after it changed shape."""
         # mPIE keeps a buffer and a momentum of the same shape; restart the
-        # momentum, since the old one belongs to the old states.
+        # momentum, since the old one belongs to the old states or slices.
         if getattr(self, name + "Buffer", None) is not None:
             setattr(self, name + "Buffer", getattr(self, name).copy())
         if getattr(self, name + "Momentum", None) is not None:
-            xp = getArrayModule(field)
+            xp = getArrayModule(getattr(self, name))
             setattr(self, name + "Momentum", xp.zeros_like(getattr(self, name)))
 
     def _center_probe_angle(self):

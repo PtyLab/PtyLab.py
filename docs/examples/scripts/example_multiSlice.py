@@ -52,6 +52,7 @@ from PtyLab import Engines
 from PtyLab.Operators.Operators import aspw
 from PtyLab.utils.scanGrids import GenerateNonUniformFermat
 from PtyLab.utils.utils import cart2pol, circ, fft2c, gaussian2D
+from PtyLab.utils.visualisation import hsvplot
 
 # geometry
 wavelength = 632.8e-9
@@ -98,12 +99,11 @@ slice2 = (0.3 + 0.7 * camera / camera.max()).astype(complex)
 
 dz = 1e-3  # distance between the slices
 
-fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
-axes[0].imshow(np.angle(slice1), cmap="gray")
-axes[0].set_title("Slice 1, phase")
-axes[1].imshow(np.abs(slice2), cmap="gray")
-axes[1].set_title("Slice 2, amplitude")
-for ax in axes:
+# hue = phase, brightness = amplitude
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), layout="constrained")
+for ax, layer, title in zip(axes, [slice1, slice2], ["Slice 1 (front)", "Slice 2 (back)"]):
+    hsvplot(layer, ax=ax)
+    ax.set_title(title)
     ax.axis("off")
 plt.show()
 
@@ -178,19 +178,14 @@ object_single = reconstruction.object[0, 0, 0, 0].copy()
 
 # %% [markdown]
 # ## 4. Multi-slice reconstruction
-# Switch to two slices: set `nslice`, the slice distance `dz` and the refractive index `refrIndex` between the slices (1 for air), then initialize again. This gives an object array with a slice axis of length 2. Copy the single-slice probe and object into the first slice as a starting point; the second slice starts as `"ones"`, fully transparent.
+# Set the slice distance `dz` and the refractive index `refrIndex` between the slices (1 for air), then switch to two slices with `addObjectSlices`. It keeps the single-slice object as slice 1 and adds a second slice that starts fully transparent, so the reconstruction continues from the mPIE result.
 #
 # In the multi-slice model the probe also has one entry per slice: `probe[..., 0, :, :]` is the probe incident on the first slice, and `e3PIE` fills the other entries with the wave propagated to each slice. Switch off the center-of-mass stabilization, which would shift these waves.
 
 # %%
-probe_single = reconstruction.probe[0, 0, :, 0].copy()
-
-reconstruction.nslice = 2
 reconstruction.dz = dz
 reconstruction.refrIndex = 1.0
-reconstruction.initializeObjectProbe()
-reconstruction.probe[0, 0, :, 0] = probe_single
-reconstruction.object[0, 0, 0, 0] = object_single
+reconstruction.addObjectSlices = 2  # object (1, 1, 1, 2, No, No)
 params.comStabilizationSwitch = False
 
 engine_e3PIE = Engines.e3PIE(reconstruction, experimentalData, params, monitor)
@@ -212,20 +207,20 @@ plt.ylabel("error")
 plt.show()
 
 # %% [markdown]
-# The single-slice reconstruction shows a mixture of both layers. The multi-slice reconstruction separates them: the spiral appears in the phase of slice 1 and the photograph in the amplitude of slice 2. Only the scanned area in the middle is reconstructed.
+# The single-slice reconstruction (mPIE) mixes both layers into one object. The multi-slice reconstruction (e3PIE) separates them: the spiral appears in the phase (hue) of slice 1 and the photograph in the amplitude (brightness) of slice 2. Only the scanned area in the middle is reconstructed.
 
 # %%
 crop = (slice(130, 382), slice(130, 382))
-fig, axes = plt.subplots(1, 3, figsize=(13, 4.5))
-axes[0].imshow(np.abs(object_single[crop]), cmap="gray")
-axes[0].set_title("1 slice, amplitude")
-axes[1].imshow(np.angle(reconstruction.object[0, 0, 0, 0][crop]), cmap="gray")
-axes[1].set_title("2 slices: slice 1, phase")
-axes[2].imshow(np.abs(reconstruction.object[0, 0, 0, 1][crop]), cmap="gray")
-axes[2].set_title("2 slices: slice 2, amplitude")
-for ax in axes:
+panels = [
+    (object_single, "mPIE: one slice"),
+    (reconstruction.object[0, 0, 0, 0], "e3PIE: slice 1 (front)"),
+    (reconstruction.object[0, 0, 0, 1], "e3PIE: slice 2 (back)"),
+]
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), layout="constrained")
+for ax, (obj, title) in zip(axes, panels):
+    hsvplot(obj[crop], ax=ax)
+    ax.set_title(title)
     ax.axis("off")
-plt.tight_layout()
 plt.show()
 
 # %% [markdown]

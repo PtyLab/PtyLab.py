@@ -1,4 +1,4 @@
-"""Continuing a reconstruction with more probe modes or object states."""
+"""Continuing a reconstruction with more probe modes, object states or slices."""
 
 import numpy as np
 import pytest
@@ -121,3 +121,27 @@ def test_new_states_are_reproducible_and_leave_np_random_alone(setup):
     assert np.random.rand() == expected_draw  # global state untouched
     np.testing.assert_array_equal(grow(0), first)
     assert not np.allclose(grow(1), first)
+
+
+def test_new_slices_keep_the_object_and_start_transparent(setup):
+    _, _, reconstruction = setup
+    old = reconstruction.object.copy()
+    reconstruction.addObjectSlices = 2
+    np.testing.assert_array_equal(reconstruction.object[:, :, :, :1], old)
+    np.testing.assert_array_equal(reconstruction.object[:, :, :, 1:], 1)
+
+
+def test_e3pie_continues_from_mpie_with_more_slices(setup):
+    from PtyLab.Engines.e3PIE import e3PIE
+
+    data, params, reconstruction = setup
+    engine = mPIE(reconstruction, data, params, DummyMonitor())
+    engine.numIterations = 2
+    engine.reconstruct()
+    reconstruction.dz = 1e-4
+    reconstruction.refrIndex = 1.0
+    reconstruction.addObjectSlices = 2
+    engine = e3PIE(reconstruction, data, params, DummyMonitor())
+    engine.numIterations = 2
+    engine.reconstruct()
+    assert np.isfinite(reconstruction.error).all()
