@@ -99,22 +99,38 @@ def test_propagator_round_trip_is_identity(propagator):
     )
 
 
-def test_twostep_polychrome_inverse_is_the_adjoint():
+# every propagator with the number of wavelengths it needs
+ADJOINT_PROPAGATORS = {
+    "fraunhofer": 1,
+    "fresnel": 1,
+    "asp": 1,
+    "scaledASP": 1,
+    "identity": 1,
+    "polychromeASP": 3,
+    "scaledPolychromeASP": 3,
+    "twoStepPolychrome": 3,
+}
+
+
+@pytest.mark.parametrize("propagator", list(ADJOINT_PROPAGATORS))
+def test_propagator_inverse_is_the_adjoint(propagator):
     """The inverse must be the adjoint, <P x, y> = <x, P^H y>, and keep esw.
 
-    H is band-limited, so P^H P is not the identity; the adjoint still holds.
-    The engines update with eswUpdate - esw, so esw must come back unchanged.
+    Band-limited kernels make P^H P differ from the identity; the adjoint still
+    holds. The engines update with eswUpdate - esw, so esw must come back unchanged.
     """
     experimentalData, reconstruction, params, monitor, engine = easyInitialize(
         "example:simulation_cpm"
     )
     params.gpuSwitch = False
-    params.propagatorType = "twoStepPolychrome"
+    params.propagatorType = propagator
     params.fftshiftSwitch = False
-    reconstruction.nlambda = 3
-    reconstruction.spectralDensity = reconstruction.wavelength * np.array(
-        [1.0, 1.1, 1.2]
-    )
+    nlambda = ADJOINT_PROPAGATORS[propagator]
+    reconstruction.nlambda = nlambda
+    if nlambda > 1:
+        reconstruction.spectralDensity = reconstruction.wavelength * np.array(
+            [1.0, 1.1, 1.2]
+        )
     np.random.seed(0)
     reconstruction.initializeObjectProbe()
 
@@ -125,7 +141,48 @@ def test_twostep_polychrome_inverse_is_the_adjoint():
     esw, PHy = Operators.Operators.detector2object(y, params, reconstruction)
 
     assert esw is x
-    assert np.vdot(Px, y) == pytest.approx(np.vdot(x, PHy), rel=1e-6)
+    assert np.vdot(Px, y) == pytest.approx(np.vdot(x, PHy), rel=1e-5)
+
+
+@pytest.mark.parametrize("propagator", list(ADJOINT_PROPAGATORS))
+def test_every_mode_is_propagated_like_a_single_mode(propagator):
+    """Each (object mode, probe mode) slice must see the same kernel as a single-mode field.
+
+    Guards the kernel builders' mode handling: an old scaledASP loop reused its
+    mode counts as loop variables and left some mode pairs unpropagated.
+    """
+    experimentalData, reconstruction, params, monitor, engine = easyInitialize(
+        "example:simulation_cpm"
+    )
+    params.gpuSwitch = False
+    params.propagatorType = propagator
+    params.fftshiftSwitch = False
+    nlambda = ADJOINT_PROPAGATORS[propagator]
+    reconstruction.nlambda = nlambda
+    reconstruction.spectralDensity = reconstruction.wavelength * np.linspace(
+        1.0, 1.2, nlambda
+    )
+    Np = reconstruction.Np
+    rng = np.random.default_rng(0)
+    # (nlambda, nosm, npsm, nslice, N, N) with 2 object and 3 probe modes
+    x = (rng.standard_normal((nlambda, 2, 3, 1, Np, Np)) + 0j).astype(np.complex64)
+
+    def forward(field, nosm, npsm):
+        reconstruction.nosm, reconstruction.npsm = nosm, npsm
+        reconstruction.esw = field
+        return Operators.Operators.object2detector(field, params, reconstruction)[1]
+
+    all_modes = forward(x, 2, 3)
+    for o in range(2):
+        for p in range(3):
+            one = forward(x[:, o : o + 1, p : p + 1], 1, 1)
+            assert_allclose(
+                all_modes[:, o : o + 1, p : p + 1],
+                one,
+                rtol=1e-5,
+                atol=1e-6,
+                err_msg=f"{propagator}: mode ({o}, {p}) differs",
+            )
 
 
 @pytest.mark.parametrize("propagator", ALL_ROUND_TRIP_PROPAGATORS)

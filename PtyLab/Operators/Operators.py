@@ -1,24 +1,72 @@
 import logging
-
 from collections.abc import Callable
 
-from functools import lru_cache
-
-try:
-    import cupy as cp
-except ImportError:
-    pass
-    # print("Cupy not available, will not be able to run GPU based computation")
 import numpy as np
 
 from PtyLab import Params, Reconstruction
-from PtyLab.Operators._propagation_kernels import __make_quad_phase
+from PtyLab.Operators import _propagation_kernels as _kernels
+from PtyLab.Operators._propagation_kernels import cache_size  # noqa: F401  (old import path)
 from PtyLab.utils.gpuUtils import getArrayModule, isGpuArray
-from PtyLab.utils.utils import circ, fft2c, ifft2c
+from PtyLab.utils.utils import fft2c, ifft2c
 
-# how many kernels are kept in memory for every type of propagator? Higher can be faster but comes
-# at the expense of (GPU) memory.
-cache_size = 5
+
+def _distance(z, reconstruction):
+    """Propagation distance: `z` if given, else ``reconstruction.zo``."""
+    return reconstruction.zo if z is None else z
+
+
+def _require_centred_fft(params, name):
+    """The kernels are in centred fft2c order, so they need ``fftshiftSwitch = False``."""
+    if params.fftshiftSwitch:
+        raise ValueError(
+            f"{name} propagatorType works only with fftshiftSwitch = False!"
+        )
+
+
+def _fft2(field):
+    """Unitary fft2 without the centring shifts (zero frequency first)."""
+    return fft2c(field, fftshiftSwitch=True)
+
+
+def _ifft2(field):
+    """Unitary ifft2 without the centring shifts."""
+    return ifft2c(field, fftshiftSwitch=True)
+
+
+def _angular_spectrum(fields, reconstruction, wavelengths, inverse, z):
+    """u_out = F^{-1}[H F(u)] with one ASP kernel per wavelength; the inverse uses H^*.
+
+    H is in plain fft2 order, so no shifts are needed (see `_propagation_kernels`).
+    """
+    H = _kernels.asp_kernel(
+        _distance(z, reconstruction),
+        wavelengths,
+        reconstruction.Np,
+        reconstruction.Lp,
+        isGpuArray(fields),
+    )
+    if inverse:
+        H = H.conj()
+    return reconstruction.esw, _ifft2(_fft2(fields) * H)
+
+
+def _scaled_angular_spectrum(fields, reconstruction, wavelengths, inverse, z):
+    """u_out = F^{-1}[Q2 F(Q1 u)], object pixel dxo -> detector pixel dxd, per wavelength.
+
+    Q2 is in plain fft2 order, so no shifts are needed (see `_propagation_kernels`).
+    """
+    Q1, Q2 = _kernels.scaled_asp_kernels(
+        _distance(z, reconstruction),
+        wavelengths,
+        reconstruction.Np,
+        reconstruction.dxo,
+        reconstruction.dxd,
+        isGpuArray(fields),
+    )
+    if inverse:
+        # adjoint, steps reversed: Q1^* F^{-1}[Q2^* F(u_out)]
+        return reconstruction.esw, _ifft2(_fft2(fields) * Q2.conj()) * Q1.conj()
+    return reconstruction.esw, _ifft2(_fft2(fields * Q1) * Q2)
 
 
 def propagate_fraunhofer(
@@ -141,21 +189,15 @@ def propagate_fresnel(fields, params: Params, reconstruction: Reconstruction, z=
             Fresnel-propagated field.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    on_gpu = isGpuArray(fields)
-    quadratic_phase = __make_quad_phase(
-        z,
+    Q = _kernels.fresnel_kernel(
+        _distance(z, reconstruction),
         reconstruction.wavelength,
         fields.shape[-1],
         reconstruction.dxp,
-        on_gpu=on_gpu,
+        isGpuArray(fields),
     )
-
-    eswUpdate = fft2c(fields * quadratic_phase, params.fftshiftSwitch)
-    # for legacy reasons, as far as I can see there's no reason to do this
-    # esw = reconstruction.esw * quadratic_phase
-    return reconstruction.esw, eswUpdate
+    # u_out = F[u Q]; the detector-plane phase is left out, it does not change |u_out|^2
+    return reconstruction.esw, fft2c(fields * Q, params.fftshiftSwitch)
 
 
 def propagate_fresnel_inv(
@@ -193,19 +235,15 @@ def propagate_fresnel_inv(
             back-propagated field.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    quadratic_phase = __make_quad_phase(
-        z,
+    Q = _kernels.fresnel_kernel(
+        _distance(z, reconstruction),
         reconstruction.wavelength,
-        reconstruction.Np,
+        fields.shape[-1],
         reconstruction.dxp,
-        on_gpu=isGpuArray(fields),
-    ).conj()
-
-    eswUpdate = ifft2c(fields, params.fftshiftSwitch) * quadratic_phase
-    # esw = reconstruction.esw * quadratic_phase
-    return reconstruction.esw, eswUpdate
+        isGpuArray(fields),
+    )
+    # adjoint (and inverse) of F[u Q]: Q^* F^{-1}[u_out]
+    return reconstruction.esw, ifft2c(fields, params.fftshiftSwitch) * Q.conj()
 
 
 def propagate_ASP(
@@ -259,8 +297,9 @@ def propagate_ASP(
             Defaults to None.
 
         fftflag (bool, optional):
-            If True, apply centered Fourier transforms internally and
-            shift the transfer function accordingly.
+            Kept for backward compatibility; it no longer changes anything.
+            Both settings gave the same result, and the propagator now
+            always uses the shift-free form.
             Defaults to True.
 
     Returns:
@@ -274,34 +313,12 @@ def propagate_ASP(
             wavelength is used.
 
     """
-
-    if params.fftshiftSwitch:
-        raise ValueError("ASP propagator only works with fftshiftswitch == False")
+    _require_centred_fft(params, "ASP")
     if reconstruction.nlambda > 1:
         raise ValueError("For multi-wavelength, set polychromeASP instead of ASP")
-    if z is None:
-        z = reconstruction.zo
-    xp = getArrayModule(fields)
-    transfer_function = __make_transferfunction_ASP(
-        params.fftshiftSwitch,
-        reconstruction.nosm,
-        reconstruction.npsm,
-        reconstruction.Np,
-        z,
-        reconstruction.wavelength,
-        reconstruction.Lp,
-        reconstruction.nlambda,
-        isGpuArray(fields),
+    return _angular_spectrum(
+        fields, reconstruction, (reconstruction.wavelength,), inverse, z
     )
-    if fftflag:
-        transfer_function = xp.fft.ifftshift(transfer_function, axes=(-2, -1))
-    if inverse:
-        transfer_function = transfer_function.conj()
-    result = ifft2c(
-        fft2c(fields, fftshiftSwitch=fftflag) * transfer_function,
-        fftshiftSwitch=fftflag,
-    )
-    return reconstruction.esw, result
 
 
 def propagate_ASP_inv(*args, **kwargs):
@@ -393,34 +410,22 @@ def propagate_twoStepPolychrome(
             If ``params.fftshiftSwitch`` is True.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    transfer_function, quadratic_phase = __make_cache_twoStepPolychrome(
-        params.fftshiftSwitch,
-        reconstruction.nlambda,
-        reconstruction.nosm,
-        reconstruction.npsm,
-        reconstruction.Np,
-        z,
-        # this has to be cast to a tuple to
-        # make sure it is reused
+    _require_centred_fft(params, "twoStepPolychrome")
+    H, Q = _kernels.two_step_kernels(
+        _distance(z, reconstruction),
+        # a tuple, so the kernel cache can hash it
         tuple(reconstruction.spectralDensity),
+        reconstruction.Np,
         reconstruction.Lp,
         reconstruction.dxp,
-        # device placement follows the data, not the global switch
         isGpuArray(fields),
     )
     if inverse:
         # adjoint of the forward chain, steps in reverse order:
-        # u = F^{-1}[H^* F[Q^* F^{-1}[u_out]]]
-        result = ifft2c(
-            fft2c(ifft2c(fields) * quadratic_phase.conj()) * transfer_function.conj()
-        )
-        return reconstruction.esw, result
-    else:
-        result = ifft2c(fft2c(fields) * transfer_function) * quadratic_phase
-        result = fft2c(result, params.fftshiftSwitch)
-        return reconstruction.esw, result
+        # u = F^{-1}[H^* F[Q^* F^{-1}[u_out]]]; only the detector-side F^{-1} is centred
+        return reconstruction.esw, _ifft2(_fft2(ifft2c(fields) * Q.conj()) * H.conj())
+    # u_out = F[Q F^{-1}[H F(u)]]; the ASP step is shift-free, the final F is centred
+    return reconstruction.esw, fft2c(_ifft2(_fft2(fields) * H) * Q)
 
 
 def propagate_twoStepPolychrome_inv(
@@ -515,26 +520,14 @@ def propagate_scaledASP(
             wavelength is used.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    Q1, Q2 = __make_transferfunction_scaledASP(
-        params.propagatorType,
-        params.fftshiftSwitch,
-        reconstruction.nlambda,
-        reconstruction.nosm,
-        reconstruction.npsm,
-        reconstruction.Np,
-        z,
-        reconstruction.wavelength,
-        reconstruction.dxo,
-        reconstruction.dxd,
-        # device placement follows the data, not the global switch
-        isGpuArray(fields),
+    _require_centred_fft(params, "scaledASP")
+    if reconstruction.nlambda > 1:
+        raise ValueError(
+            "For multi-wavelength, scaledPolychromeASP needs to be used instead of scaledASP"
+        )
+    return _scaled_angular_spectrum(
+        fields, reconstruction, (reconstruction.wavelength,), inverse, z
     )
-    if inverse:
-        Q1, Q2 = Q1.conj(), Q2.conj()
-        return reconstruction.esw, ifft2c(fft2c(fields) * Q2) * Q1
-    return reconstruction.esw, ifft2c(fft2c(fields * Q1) * Q2)
 
 
 def propagate_scaledASP_inv(
@@ -628,25 +621,10 @@ def propagate_scaledPolychromeASP(
             If ``params.fftshiftSwitch`` is True.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    Q1, Q2 = __make_transferfunction_scaledPolychromeASP(
-        params.fftshiftSwitch,
-        reconstruction.nlambda,
-        reconstruction.nosm,
-        reconstruction.npsm,
-        z,
-        reconstruction.Np,
-        tuple(reconstruction.spectralDensity),
-        reconstruction.dxo,
-        reconstruction.dxd,
-        # device placement follows the data, not the global switch
-        isGpuArray(fields),
+    _require_centred_fft(params, "scaledPolychromeASP")
+    return _scaled_angular_spectrum(
+        fields, reconstruction, tuple(reconstruction.spectralDensity), inverse, z
     )
-    if inverse:
-        Q1, Q2 = Q1.conj(), Q2.conj()
-        return reconstruction.esw, ifft2c(fft2c(fields) * Q2) * Q1
-    return reconstruction.esw, ifft2c(fft2c(fields * Q1) * Q2)
 
 
 def propagate_scaledPolychromeASP_inv(
@@ -741,27 +719,10 @@ def propagate_polychromeASP(
             If ``params.fftshiftSwitch`` is True.
 
     """
-    if z is None:
-        z = reconstruction.zo
-    transfer_function = __make_transferfunction_polychrome_ASP(
-        params.propagatorType,
-        params.fftshiftSwitch,
-        reconstruction.nosm,
-        reconstruction.npsm,
-        reconstruction.Np,
-        z,
-        reconstruction.wavelength,
-        reconstruction.Lp,
-        reconstruction.nlambda,
-        tuple(reconstruction.spectralDensity),
-        # device placement follows the data, not the global switch
-        isGpuArray(fields),
+    _require_centred_fft(params, "polychromeASP")
+    return _angular_spectrum(
+        fields, reconstruction, tuple(reconstruction.spectralDensity), inverse, z
     )
-
-    if inverse:
-        transfer_function = transfer_function.conj()
-    result = ifft2c(fft2c(fields) * transfer_function)
-    return reconstruction.esw, result
 
 
 def propagate_identity(
@@ -974,93 +935,16 @@ def aspw(u, z, wavelength, L, bandlimit=True, is_FT=False):
             transfer function.
 
     """
-    N = u.shape[-1]
-    phase_exp = __aspw_transfer_function(
+    phase_exp = _kernels.asp_transfer_function_cached(
         float(z),
         float(wavelength),
-        int(N),
+        int(u.shape[-1]),
         float(L),
-        on_gpu=isGpuArray(u),
-        bandlimit=bandlimit,
+        isGpuArray(u),
+        bandlimit,
     )
-    if is_FT:
-        U = u
-    else:
-        U = fft2c(u)
-    u_prop = ifft2c(U * phase_exp)
-    return u_prop, phase_exp
-
-
-@lru_cache(cache_size)
-def __aspw_transfer_function(z, wavelength, N, L, on_gpu=False, bandlimit=True):
-    r"""
-    Construct the angular-spectrum transfer function for free-space propagation.
-
-    The transfer function is evaluated as
-
-    $$
-    H(f_x, f_y; z) = \exp\left[i k z \sqrt{1-(\lambda f_x)^2-(\lambda f_y)^2}\right]
-    $$
-
-    where $k = 2\pi / \lambda$. Negative propagation distances are handled by
-    complex conjugation of the forward transfer function. The result is cached
-    for repeated use.
-
-    Args:
-        z (float):
-            Propagation distance in meters.
-
-        wavelength (float):
-            Wavelength in meters.
-
-        N (int):
-            Number of pixels along each spatial dimension.
-
-        L (float):
-            Physical side length of the sampled field in meters.
-
-        on_gpu (bool, optional):
-            If True, construct and return the transfer function as a CuPy
-            array. Otherwise, return a NumPy array.
-            Defaults to False.
-
-        bandlimit (bool, optional):
-            If True, apply the sampling-related band-limiting conditions
-            used by the angular-spectrum propagation model.
-            Defaults to True.
-
-    Returns:
-        np.ndarray:
-            Complex-valued angular-spectrum transfer function with shape
-            ``(N, N)``. A CuPy array is returned when ``on_gpu`` is True.
-
-    """
-    if on_gpu:
-        xp = cp
-    else:
-        xp = np
-
-    a_z = abs(z)
-    k = 2 * np.pi / wavelength
-    X = xp.arange(-N / 2, N / 2) / L
-    Fx, Fy = xp.meshgrid(X, X)
-    f_max = L / (wavelength * xp.sqrt(L**2 + 4 * a_z**2))
-    # note: see the paper above if you are not sure what this bandlimit has to do here
-    # W = rect(Fx/(2*f_max)) .* rect(Fy/(2*f_max));
-    W = xp.array(circ(Fx, Fy, 2 * f_max))
-    # note: accounts for circular symmetry of transfer function and imposes bandlimit to avoid sampling issues
-    exponent = 1 - (Fx * wavelength) ** 2 - (Fy * wavelength) ** 2
-    # take out stuff that cannot exist
-    mask = exponent > 0
-    if not bandlimit:
-        mask = 0 * mask + 1
-    # put the out of range values to 0 so the square root can be taken
-    exponent = xp.clip(exponent, 0, xp.inf)
-    H = xp.array(mask * complexexp(k * a_z * xp.sqrt(exponent)))
-    if z < 0:
-        H = H.conj()
-    phase_exp = H * W
-    return phase_exp
+    U = u if is_FT else fft2c(u)
+    return ifft2c(U * phase_exp), phase_exp
 
 
 def complexexp(angle):
@@ -1158,47 +1042,19 @@ def scaledASP(u, z, wavelength, dx, dq, bandlimit=True, exactSolution=False):
         >>> u_out.shape
         (64, 64)
     """
-    # optical wavenumber
-    k = 2 * np.pi / wavelength
-    # assume square grid
     N = u.shape[-1]
-    # source plane coordinates
-    x1 = np.arange(-N // 2, N // 2) * dx
-    X1, Y1 = np.meshgrid(x1, x1)
-    r1sq = X1**2 + Y1**2
-    # spatial frequencies(of source plane)
-    f = np.arange(-N // 2, N // 2) / (N * dx)
-    FX, FY = np.meshgrid(f, f)
-    fsq = FX**2 + FY**2
-    # scaling parameter
-    m = dq / dx
-
-    # quadratic phase factors
-    Q1 = np.exp(1.0j * k / 2 * (1 - m) / z * r1sq)
-    Q2 = np.exp(-1.0j * np.pi**2 * 2 * z / m / k * fsq)
-
-    if bandlimit:
-        if m != 1:
-            r1sq_max = wavelength * z / (2 * dx * (1 - m))
-            Wr = np.array(circ(X1, Y1, 2 * r1sq_max))
-            Q1 = Q1 * Wr
-
-        fsq_max = m / (2 * z * wavelength * (1 / (N * dx)))
-        Wf = np.array(circ(FX, FY, 2 * fsq_max))
-        Q2 = Q2 * Wf
-
-    if exactSolution:  # if only intensities matter, leave it out
-        # observation plane coordinates
-        x2 = np.arange(-N // 2, N // 2) * dq
-        X2, Y2 = np.meshgrid(x2, x2)
-        r2sq = X2**2 + Y2**2
-        Q3 = np.exp(1.0j * k / 2 * (m - 1) / (m * z) * r2sq)
-        # compute the propagated field
-        Uout = Q3 * ifft2c(Q2 * fft2c(Q1 * u))
-        return Uout, Q1, Q2, Q3
-    else:  # ignore the phase part in the observation plane
-        Uout = ifft2c(Q2 * fft2c(Q1 * u))
+    Q1, Q2 = _kernels.scaled_asp_factors(z, wavelength, N, dx, dq, bandlimit)
+    Uout = ifft2c(Q2 * fft2c(Q1 * u))
+    if not exactSolution:
+        # only intensities matter: leave out the observation-plane phase Q3
         return Uout, Q1, Q2
+    # Q3 = exp[i k (m - 1) r2^2 / (2 m z)] on the observation grid, pixel dq
+    k = 2 * np.pi / wavelength
+    m = dq / dx
+    x2 = _kernels.centred_grid(N, dq)
+    X2, Y2 = np.meshgrid(x2, x2)
+    Q3 = np.exp(1.0j * k / 2 * (m - 1) / (m * z) * (X2**2 + Y2**2))
+    return Q3 * Uout, Q1, Q2, Q3
 
 
 def scaledASPinv(u, z, wavelength, dx, dq):
@@ -1267,34 +1123,11 @@ def scaledASPinv(u, z, wavelength, dx, dq):
         >>> np.allclose(recovered, u)
         True
     """
-    # optical wavenumber
-    k = 2 * np.pi / wavelength
-    # assume square grid
-    N = u.shape[-1]
-    # source-plane coordinates
-    x1 = np.arange(-N / 2, N / 2) * dx
-    Y1, X1 = np.meshgrid(x1, x1)
-    r1sq = np.square(X1) + np.square(Y1)
-    # spatial frequencies(of source plane)
-    f = np.arange(-N / 2, N / 2) / (N * dx)
-    FX, FY = np.meshgrid(f, f)
-    fsq = FX**2 + FY**2
-    # scaling parameter
-    m = dq / dx
-
-    # quadratic phase factors
-    Q1 = np.exp(1j * k / 2 * (1 - m) / z * r1sq)
-    Q2 = np.exp(-1j * 2 * np.pi**2 * z / m / k * fsq)
-    Uout = np.conj(Q1) * ifft2c(np.conj(Q2) * fft2c(u))
-
-    # x2 = np.arange(-N / 2, N / 2) * dq
-    # X2, Y2 = np.meshgrid(x2,x2)
-    # r2sq = X2**2 + Y2**2
-    # Q3 = np.exp(1.j * k / 2 * (m - 1) / (m * z) * r2sq)
-    # # compute the propagated field
-    # Uout = np.conj(Q1) * ifft2c(np.conj(Q2) * fft2c(u*np.conj(Q3)))
-
-    return Uout
+    Q1, Q2 = _kernels.scaled_asp_factors(
+        z, wavelength, u.shape[-1], dx, dq, bandlimit=False
+    )
+    # undo the forward chain without Q3, steps reversed: Q1^* F^{-1}[Q2^* F(u)]
+    return np.conj(Q1) * ifft2c(np.conj(Q2) * fft2c(u))
 
 
 def fresnelPropagator(u, z, wavelength, L):
@@ -1372,12 +1205,13 @@ def fresnelPropagator(u, z, wavelength, L):
     # source coordinates, assuming square grid
     N = u.shape[-1]
     dx = L / N  # source-plane pixel size
-    x = xp.arange(-N // 2, N // 2) * dx
+    # centred grids, 0 at index N // 2 as in fft2c (also for odd N)
+    x = (xp.arange(N) - N // 2) * dx
     [Y, X] = xp.meshgrid(x, x)
 
     # observation coordinates
     dq = wavelength * z / L  # observation-plane pixel size
-    q = xp.arange(-N // 2, N // 2) * dq
+    q = (xp.arange(N) - N // 2) * dq
     [Qy, Qx] = xp.meshgrid(q, q)
 
     # quadratic phase terms
@@ -1396,10 +1230,9 @@ def clear_cache(logger: logging.Logger = None):
     """
     Clear cached propagation kernels and quadratic phase factors.
 
-    Clears the seven registered propagation-helper caches, including
-    the shared quadratic-phase cache imported from
-    ``PtyLab.Operators._propagation_kernels``. Both CPU and GPU cache
-    entries are removed, and cache hit/miss statistics are reset.
+    Clears the kernel caches in ``PtyLab.Operators._propagation_kernels``.
+    Both CPU and GPU cache entries are removed, and cache hit/miss
+    statistics are reset.
 
     Subsequent propagation calls recompute the required arrays.
 
@@ -1425,121 +1258,11 @@ def clear_cache(logger: logging.Logger = None):
         >>> from PtyLab.Operators.Operators import clear_cache
         >>> clear_cache()
     """
-    list_of_methods = [
-        __aspw_transfer_function,
-        __make_quad_phase,
-        __make_transferfunction_ASP,
-        __make_transferfunction_scaledASP,
-        __make_cache_twoStepPolychrome,
-        __make_transferfunction_polychrome_ASP,
-        __make_transferfunction_scaledPolychromeASP,
-    ]
-    for method in list_of_methods:
+    for method in _kernels.CACHED_KERNELS:
         if logger is not None:
             logger.debug(method.cache_info())
-            logger.info("clearing cache for %s", method)
+            logger.info("clearing cache for %s", method.__name__)
         method.cache_clear()
-
-
-@lru_cache(cache_size)
-def __make_transferfunction_ASP(
-    fftshiftSwitch, nosm, npsm, Np, zo, wavelength, Lp, nlambda, on_gpu
-):
-    """
-    Build and cache a mode-shaped angular-spectrum transfer function.
-
-    Constructs a band-limited two-dimensional kernel through
-    ``__aspw_transfer_function`` and repeats it across the object and
-    probe modes. Used internally by ``propagate_ASP`` for forward and
-    backward propagation.
-
-    The kernel is constructed on the CPU, converted to complex64, and
-    optionally transferred to the GPU. Its spatial-frequency ordering
-    is centered; the calling propagator handles any required shifting.
-
-    Args:
-        fftshiftSwitch (bool):
-            Propagation configuration flag. Must be False.
-
-        nosm (int):
-            Number of object modes.
-
-        npsm (int):
-            Number of probe modes.
-
-        Np (int):
-            Number of pixels along each side of the square propagation
-            grid. Use an even value because the underlying kernel's
-            frequency coordinates are inconsistent with FFT bins for
-            odd-sized grids.
-
-        zo (float):
-            Propagation distance in meters.
-
-        wavelength (float):
-            Positive illumination wavelength in meters.
-
-        Lp (float):
-            Positive physical side length of the propagation grid in
-            meters.
-
-        nlambda (int):
-            Number of wavelengths. This helper is intended for
-            single-wavelength propagation; pass 1.
-
-        on_gpu (bool):
-            If True, return a CuPy array. Otherwise, return a NumPy
-            array.
-
-    Returns:
-        ndarray:
-            Complex64 transfer function with shape
-            ``(nlambda, nosm, npsm, 1, Np, Np)``. The same spatial
-            kernel is repeated across all object and probe modes.
-
-    Raises:
-        ValueError:
-            If ``fftshiftSwitch`` is True or ``nlambda`` is greater
-            than 1.
-
-    Notes:
-        Results are cached using all function arguments as the key.
-        Treat the returned array as read-only: in-place modifications
-        would affect subsequent calls that retrieve the same entry.
-
-        The underlying kernel uses its default band limiting.
-        Backward propagation is implemented by the caller through
-        complex conjugation; filtered-out information is not recovered.
-    """
-    if fftshiftSwitch:
-        raise ValueError("ASP propagatorType works only with fftshiftSwitch = False!")
-    if nlambda > 1:
-        raise ValueError(
-            "For multi-wavelength, polychromeASP needs to be used instead of ASP"
-        )
-
-    dummy = np.ones((1, nosm, npsm, 1, Np, Np), dtype="complex64")
-    _transferFunction = np.array(
-        [
-            [
-                [
-                    [
-                        __aspw_transfer_function(zo, wavelength, Np, Lp)
-                        for nslice in range(1)
-                    ]
-                    for npsm in range(npsm)
-                ]
-                for nosm in range(nosm)
-            ]
-            for nlambda in range(nlambda)
-        ],
-        dtype=np.complex64,
-    )
-
-    if on_gpu:
-        return cp.array(_transferFunction)
-    else:
-        return _transferFunction
 
 
 def aspw_cached(u, z, wavelength, L):
@@ -1547,7 +1270,7 @@ def aspw_cached(u, z, wavelength, L):
     Propagate a spatial-domain field using a cached angular-spectrum kernel.
 
     Applies a centered Fourier transform to the input, multiplies it by
-    the band-limited transfer function from ``__aspw_transfer_function``,
+    the band-limited transfer function from ``_propagation_kernels``,
     and transforms the result back to the spatial domain. NumPy and CuPy
     arrays are supported.
 
@@ -1595,408 +1318,10 @@ def aspw_cached(u, z, wavelength, L):
         >>> u_out.shape
         (64, 64)
     """
-    transferFunction = __aspw_transfer_function(
+    transferFunction = _kernels.asp_transfer_function_cached(
         z, wavelength, u.shape[-1], L, isGpuArray(u)
     )
-    # __make_transferfunction_ASP(False, 1, 1, u.shape[-1],
-    #                                               z, wavelength, L, 1, isGpuArray(u))
-    # transferFunction = transferFunction[0,0,0,0]
-    U = fft2c(u)
-    u_prime = ifft2c(U * transferFunction)
-    return u_prime
-
-
-@lru_cache(cache_size)
-def __make_transferfunction_polychrome_ASP(
-    propagatorType,
-    fftshiftSwitch,
-    nosm,
-    npsm,
-    Np,
-    zo,
-    wavelength,
-    Lp,
-    nlambda,
-    spectralDensity_as_tuple,
-    gpuSwitch,
-) -> np.ndarray:
-    """
-    Build and cache angular-spectrum kernels for multiple wavelengths.
-
-    Constructs a band-limited kernel for each wavelength in
-    ``spectralDensity_as_tuple`` using ``__aspw_transfer_function``.
-    Each kernel is repeated across the object and probe modes.
-
-    Used internally by ``propagate_polychromeASP``. Kernels are
-    constructed on the CPU and optionally transferred to the GPU.
-
-    Args:
-        propagatorType (str):
-            Propagator identifier. Currently unused in the calculation,
-            but included in the cache key.
-
-        fftshiftSwitch (bool):
-            Propagation configuration flag. Must be False.
-
-        nosm (int):
-            Number of object modes.
-
-        npsm (int):
-            Number of probe modes.
-
-        Np (int):
-            Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying kernel's
-            frequency coordinates are inconsistent with FFT bins for
-            odd-sized grids.
-
-        zo (float):
-            Propagation distance in meters, shared by all wavelengths.
-
-        wavelength (float):
-            Reference wavelength. Currently unused in the calculation,
-            but included in the cache key. Actual propagation wavelengths
-            come from ``spectralDensity_as_tuple``.
-
-        Lp (float):
-            Positive physical side length of the propagation grid in
-            meters, shared by all wavelength channels.
-
-        nlambda (int):
-            Number of wavelength channels.
-
-        spectralDensity_as_tuple (tuple[float, ...]):
-            Wavelengths in meters, ordered to match the field's wavelength
-            axis. Supply one positive wavelength per channel.
-            These entries are wavelengths, not spectral intensity weights.
-            A tuple is required for compatibility with the cache.
-
-        gpuSwitch (bool):
-            If True, return a CuPy array with dtype complex64.
-            Otherwise, return a NumPy array retaining the kernel dtype.
-
-    Returns:
-        ndarray:
-            Centered angular-spectrum transfer functions with shape
-            ``(nlambda, nosm, npsm, 1, Np, Np)``. Kernels differ between
-            wavelengths but are identical across object and probe modes
-            within each wavelength channel.
-
-    Raises:
-        ValueError:
-            If ``fftshiftSwitch`` is True.
-
-    Notes:
-        Results are cached using all arguments as the key. Treat the
-        returned array as read-only to avoid modifying cached results.
-
-        The underlying kernels use their default band limiting.
-        This helper neither propagates fields nor combines wavelength
-        channels; it only constructs their transfer functions.
-    """
-    spectralDensity = np.array(spectralDensity_as_tuple)
-    if fftshiftSwitch:
-        raise ValueError("ASP propagatorType works only with fftshiftSwitch = False!")
-    dummy = np.ones((nlambda, nosm, npsm, 1, Np, Np), dtype="complex64")
-    transferFunction = np.array(
-        [
-            [
-                [
-                    [
-                        __aspw_transfer_function(
-                            zo,
-                            spectralDensity[nlambda],
-                            Np,
-                            Lp,
-                            False,
-                        )
-                        for nslice in range(1)
-                    ]
-                    for npsm in range(npsm)
-                ]
-                for nosm in range(nosm)
-            ]
-            for nlambda in range(nlambda)
-        ]
-    )
-    if gpuSwitch:
-        return cp.array(transferFunction, dtype=cp.complex64)
-    else:
-        return transferFunction
-
-
-@lru_cache(cache_size)
-def __make_transferfunction_scaledASP(
-    propagatorType,
-    fftshiftSwitch,
-    nlambda,
-    nosm,
-    npsm,
-    Np,
-    zo,
-    wavelength,
-    dxo,
-    dxd,
-    gpuSwitch,
-):
-    """
-    Build and cache phase factors for single-wavelength scaled propagation.
-
-    Obtains the source-plane factor ``Q1`` and spatial-frequency factor
-    ``Q2`` by calling ``scaledASP`` on a dummy field. The propagated
-    dummy field is discarded.
-
-    Used internally by ``propagate_scaledASP`` and by the multi-wavelength
-    scaled-kernel builder. The factors use the Fresnel (paraxial)
-    approximation, with band limiting enabled and the output-plane
-    quadratic phase ``Q3`` omitted.
-
-    Args:
-        propagatorType (str or None):
-            Propagator identifier. Currently unused in the calculation,
-            but included in the cache key.
-
-        fftshiftSwitch (bool):
-            Propagation configuration flag. Must be False.
-
-        nlambda (int):
-            Number of wavelengths. Pass 1; multiple wavelengths are
-            handled by the separate polychromatic helper.
-
-        nosm (int):
-            Number of object modes.
-
-        npsm (int):
-            Number of probe modes.
-
-        Np (int):
-            Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying scaled
-            propagator has an odd-grid coordinate inconsistency.
-
-        zo (float):
-            Nonzero propagation distance in meters.
-
-        wavelength (float):
-            Positive illumination wavelength in meters.
-
-        dxo (float):
-            Positive source-plane pixel size in meters.
-
-        dxd (float):
-            Positive destination-plane pixel size in meters.
-
-        gpuSwitch (bool):
-            If True, return CuPy arrays. Otherwise, return NumPy arrays.
-            The factors are constructed on the CPU in either case.
-
-    Returns:
-        tuple:
-            ``(Q1, Q2)``, two complex64 arrays with shape
-            ``(1, nosm, npsm, 1, Np, Np)``. Q1 acts in the source plane;
-            Q2 acts in spatial-frequency space. Both include the
-            applicable sampling masks from ``scaledASP``.
-
-    Raises:
-        ValueError:
-            If ``fftshiftSwitch`` is True or ``nlambda`` is greater
-            than 1.
-
-    Notes:
-        Results are cached using all arguments as the key. Treat the
-        returned arrays as read-only to avoid changing cached results.
-
-        The current nested loops overwrite the probe-mode count with
-        a loop index. For multiple object modes, some mode factors can
-        remain incorrectly initialized to ones. This limitation must
-        be resolved before relying on those configurations.
-    """
-    if fftshiftSwitch:
-        raise ValueError(
-            "scaledASP propagatorType works only with fftshiftSwitch = False!"
-        )
-    if nlambda > 1:
-        raise ValueError(
-            "For multi-wavelength, scaledPolychromeASP needs to be used instead of scaledASP"
-        )
-    dummy = np.ones((1, nosm, npsm, 1, Np, Np), dtype="complex64")
-    _Q1 = np.ones_like(dummy)
-    _Q2 = np.ones_like(dummy)
-    for nosm in range(nosm):
-        for npsm in range(npsm):
-            _, _Q1[0, nosm, npsm, 0, ...], _Q2[0, nosm, npsm, 0, ...] = scaledASP(
-                dummy[0, nosm, npsm, 0, :, :], zo, wavelength, dxo, dxd
-            )
-
-    if gpuSwitch:
-        return cp.array(_Q1, dtype=np.complex64), cp.array(_Q2, dtype=np.complex64)
-    return _Q1, _Q2
-
-
-@lru_cache(cache_size)
-def __make_transferfunction_scaledPolychromeASP(
-    fftshiftSwitch,
-    nlambda,
-    nosm,
-    npsm,
-    zo,
-    Np,
-    spectralDensity_as_tuple,
-    dxo,
-    dxd,
-    on_gpu,
-):
-    """
-    Build and cache scaled-propagation phase factors for multiple wavelengths.
-
-    Calls ``__make_transferfunction_scaledASP`` separately for each
-    wavelength and assembles the resulting factors along the wavelength
-    axis. Used internally by ``propagate_scaledPolychromeASP``.
-
-    All channels share the propagation distance and source/destination
-    pixel sizes. The factors use the Fresnel (paraxial) approximation,
-    with band limiting enabled and the output-plane phase Q3 omitted.
-
-    Args:
-        fftshiftSwitch (bool):
-            Propagation configuration flag. Must be False.
-
-        nlambda (int):
-            Number of wavelength channels.
-
-        nosm (int):
-            Number of object modes.
-
-        npsm (int):
-            Number of probe modes.
-
-        zo (float):
-            Nonzero propagation distance in meters.
-
-        Np (int):
-            Number of pixels along each side of the square propagation
-            grid. Use even values because the underlying scaled
-            propagator has an odd-grid coordinate inconsistency.
-
-        spectralDensity_as_tuple (tuple[float, ...]):
-            Positive wavelengths in meters, ordered to match the field's
-            wavelength axis. Supply one wavelength per channel.
-            These values are wavelengths, not spectral intensity weights.
-            A tuple is required for compatibility with the cache.
-
-        dxo (float):
-            Positive source-plane pixel size in meters, shared by all
-            wavelength channels.
-
-        dxd (float):
-            Positive destination-plane pixel size in meters, shared by
-            all wavelength channels.
-
-        on_gpu (bool):
-            If True, return CuPy arrays. Otherwise, return NumPy arrays.
-            The underlying phase factors are calculated on the CPU
-            before any GPU transfer.
-
-    Returns:
-        tuple:
-            ``(Q1, Q2)``, two complex64 arrays with shape
-            ``(nlambda, nosm, npsm, 1, Np, Np)``. Q1 acts in the source
-            plane and Q2 in spatial-frequency space. Both include the
-            applicable sampling masks.
-
-    Raises:
-        ValueError:
-            If ``fftshiftSwitch`` is True.
-
-    Notes:
-        Results are cached using all arguments as the key. Treat the
-        returned arrays as read-only to avoid modifying cached results.
-        The underlying single-wavelength factors are cached separately.
-
-        This helper inherits the mode-loop bug in
-        ``__make_transferfunction_scaledASP``: for multiple object modes,
-        some factors can remain incorrectly initialized to ones.
-
-        This function constructs factors only. It does not propagate
-        fields, combine wavelength channels, or apply spectral weights.
-    """
-    spectralDensity = np.array(spectralDensity_as_tuple)
-    if fftshiftSwitch:
-        raise ValueError(
-            "scaledPolychromeASP propagatorType works only with fftshiftSwitch = False!"
-        )
-    if on_gpu:
-        xp = cp
-    else:
-        xp = np
-    dummy = xp.ones((nlambda, nosm, npsm, 1, Np, Np), dtype="complex64")
-    Q1 = xp.ones_like(dummy)
-    Q2 = xp.ones_like(dummy)
-    for nlambda in range(nlambda):
-        Q1_candidate, Q2_candidate = __make_transferfunction_scaledASP(
-            None,
-            fftshiftSwitch,
-            1,
-            nosm,
-            npsm,
-            Np,
-            zo,
-            spectralDensity[nlambda],
-            dxo,
-            dxd,
-            gpuSwitch=on_gpu,
-        )
-        Q1[nlambda], Q2[nlambda] = Q1_candidate[0], Q2_candidate[0]
-    return Q1, Q2
-
-
-@lru_cache(cache_size)
-def __make_cache_twoStepPolychrome(
-    fftshiftSwitch,
-    nlambda,
-    nosm,
-    npsm,
-    Np,
-    zo,
-    spectralDensity_as_tuple,
-    Lp,
-    dxp,
-    on_gpu,
-):
-    if on_gpu:
-        xp = cp
-    else:
-        xp = np
-    spectralDensity = np.array(spectralDensity_as_tuple)
-    if fftshiftSwitch:
-        raise ValueError(
-            "twoStepPolychrome propagatorType works only with fftshiftSwitch = False!"
-        )
-    transferFunction = xp.array(
-        [
-            [
-                [
-                    [
-                        __aspw_transfer_function(
-                            z=zo * (1 - spectralDensity[0] / spectralDensity[nlambda]),
-                            wavelength=spectralDensity[nlambda],
-                            N=Np,
-                            L=Lp,
-                            on_gpu=on_gpu,
-                        )
-                        for nslice in range(1)
-                    ]
-                    for npsm in range(npsm)
-                ]
-                for nosm in range(nosm)
-            ]
-            for nlambda in range(nlambda)
-        ]
-    )
-    if on_gpu:
-        transferFunction = cp.array(transferFunction)
-    quadraticPhase = __make_quad_phase(zo, spectralDensity[0], Np, dxp, on_gpu)
-    return transferFunction, quadraticPhase
+    return ifft2c(fft2c(u) * transferFunction)
 
 
 forward_lookup_dictionary = {
