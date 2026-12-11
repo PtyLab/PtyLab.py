@@ -28,10 +28,10 @@ def propagate_fraunhofer(
     Propagate a field using the Fraunhofer approximation.
 
     $$
-    u_{out} = F(u).
+    u_{out} = \mathcal{F}(u).
     $$
 
-    Here $F$ is the unitary 2D Fourier transform, with ordering controlled
+    Here $\mathcal{F}$ is the unitary 2D Fourier transform, with ordering controlled
     by ``params.fftshiftSwitch``.
 
     The propagation is implemented as a centered 2D Fourier transform.
@@ -107,10 +107,10 @@ def propagate_fresnel(fields, params: Params, reconstruction: Reconstruction, z=
     Propagate a field using the Fresnel approximation.
 
     $$
-    u_{out} = F(u Q), \qquad Q = \exp[i\pi(x^2+y^2)/(\lambda z)].
+    u_{out} = \mathcal{F}(u Q), \qquad Q = \exp[i\pi(x^2+y^2)/(\lambda z)].
     $$
 
-    Here $F$ is the unitary 2D Fourier transform with the configured
+    Here $\mathcal{F}$ is the unitary 2D Fourier transform with the configured
     ordering, and $Q$ is the source-plane quadratic phase.
 
     The input field is multiplied by a quadratic phase factor and then
@@ -220,10 +220,10 @@ def propagate_ASP(
     Propagate a field using the angular spectrum method.
 
     $$
-    u_{out} = F^{-1}[H F(u)].
+    u_{out} = \mathcal{F}^{-1}[H \mathcal{F}(u)].
     $$
 
-    Here $F$ is the unitary 2D Fourier transform and $H$ is the
+    Here $\mathcal{F}$ is the unitary 2D Fourier transform and $H$ is the
     band-limited angular-spectrum transfer function in matching ordering.
     This equation describes forward propagation (``inverse=False``).
 
@@ -334,10 +334,10 @@ def propagate_twoStepPolychrome(
     Propagate a multi-wavelength field using the two-step polychrome method.
 
     $$
-    u_{out,\lambda} = F\left[Q\,F^{-1}[H_\lambda F(u_\lambda)]\right].
+    u_{out,\lambda} = \mathcal{F}\left[Q\,\mathcal{F}^{-1}[H_\lambda \mathcal{F}(u_\lambda)]\right].
     $$
 
-    Here $F$ is the centered unitary 2D Fourier transform, $H_\lambda$
+    Here $\mathcal{F}$ is the centered unitary 2D Fourier transform, $H_\lambda$
     propagates over $z(1-\lambda_0/\lambda)$, and $Q$ is the quadratic
     phase for reference wavelength $\lambda_0$ at distance $z$.
     This equation describes forward propagation (``inverse=False``).
@@ -345,7 +345,15 @@ def propagate_twoStepPolychrome(
     The propagation combines wavelength-dependent angular-spectrum
     propagation with a quadratic phase correction and a final Fourier
     transform. The first entry of ``reconstruction.spectralDensity`` is
-    used as the reference wavelength.
+    used as the reference wavelength. All wavelengths thus share one
+    detector grid; the method is described in the supplement of
+    Loetgering et al.[^loetgering2021]
+
+    [^loetgering2021]: L. Loetgering, X. Liu, A. C. C. De Beurs, M. Du,
+        G. Kuijper, K. S. E. Eikema, and S. Witte, "Tailoring spatial
+        entropy in extreme ultraviolet focused beams for multispectral
+        ptychography," Optica 8, 130 (2021), supplement.
+        https://doi.org/10.1364/OPTICA.410007
 
     If ``z`` is not provided, ``reconstruction.zo`` is used as the
     propagation distance. This propagator requires
@@ -466,10 +474,10 @@ def propagate_scaledASP(
     Propagate a field using the scaled angular spectrum method.
 
     $$
-    u_{out} = F^{-1}[Q_2 F(Q_1 u)].
+    u_{out} = \mathcal{F}^{-1}[Q_2 \mathcal{F}(Q_1 u)].
     $$
 
-    Here $F$ is the centered unitary 2D Fourier transform; $Q_1$ and
+    Here $\mathcal{F}$ is the centered unitary 2D Fourier transform; $Q_1$ and
     $Q_2$ are the source-plane and frequency-domain scaled Fresnel
     factors, including sampling masks. This describes ``inverse=False``.
 
@@ -579,10 +587,10 @@ def propagate_scaledPolychromeASP(
     Propagate a multi-wavelength field using the scaled angular spectrum method.
 
     $$
-    u_{out,\lambda} = F^{-1}[Q_{2,\lambda} F(Q_{1,\lambda} u_\lambda)].
+    u_{out,\lambda} = \mathcal{F}^{-1}[Q_{2,\lambda} \mathcal{F}(Q_{1,\lambda} u_\lambda)].
     $$
 
-    Here $F$ is the centered unitary 2D Fourier transform; $Q_{1,\lambda}$
+    Here $\mathcal{F}$ is the centered unitary 2D Fourier transform; $Q_{1,\lambda}$
     and $Q_{2,\lambda}$ are wavelength-dependent scaled Fresnel factors,
     including sampling masks. This describes ``inverse=False``.
 
@@ -695,10 +703,10 @@ def propagate_polychromeASP(
     Propagate a multi-wavelength field using the angular spectrum method.
 
     $$
-    u_{out,\lambda} = F^{-1}[H_\lambda F(u_\lambda)].
+    u_{out,\lambda} = \mathcal{F}^{-1}[H_\lambda \mathcal{F}(u_\lambda)].
     $$
 
-    Here $F$ is the centered unitary 2D Fourier transform and $H_\lambda$
+    Here $\mathcal{F}$ is the centered unitary 2D Fourier transform and $H_\lambda$
     is the band-limited angular-spectrum kernel for each wavelength.
     This equation describes forward propagation (``inverse=False``).
 
@@ -923,12 +931,12 @@ def aspw(u, z, wavelength, L, bandlimit=True, is_FT=False):
     Propagate a field using the angular spectrum plane-wave method.
 
     $$
-    u_{out} = F^{-1}(H U), \qquad
-    U = \begin{cases}F(u), & \text{if is\_FT=False},\\
+    u_{out} = \mathcal{F}^{-1}(H U), \qquad
+    U = \begin{cases}\mathcal{F}(u), & \text{if is\_FT=False},\\
     u, & \text{if is\_FT=True}.\end{cases}
     $$
 
-    Here $F$ is the centered unitary 2D Fourier transform and $H$ is
+    Here $\mathcal{F}$ is the centered unitary 2D Fourier transform and $H$ is
     the angular-spectrum transfer function returned by this function.
 
     The propagation uses a band-limited angular-spectrum transfer function

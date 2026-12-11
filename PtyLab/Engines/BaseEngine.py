@@ -199,8 +199,6 @@ class BaseEngine(object):
             + (" on the GPU" if self.params.gpuFlag else " on the CPU")
         )
 
-        # self.reconstruction.probe_storage.push(self.reconstruction.probe, 0, self.experimentalData.ptychogram.shape[0])
-
     def _setCPSC(self):
         """
         Configure the constrained-pixel-sum (CPSC) model.
@@ -341,22 +339,15 @@ class BaseEngine(object):
         Scale the initial probe to the measured diffraction power.
 
         When `probePowerCorrectionSwitch` is enabled, rescale the complex probe
-        $P$ using the measured amplitude scale $P_{\max}$:
+        $P$ to the power of the brightest measured frame:
 
         $$
-        P_{\mathrm{new}} = \frac{P}{\sqrt{\sum |P|^2}} P_{\max}
+        P \leftarrow \frac{P}{\sqrt{\sum |P|^2}}\, \sqrt{\max_j \sum_{x,y} I_{\mathrm{m},j}(x,y)}
         $$
 
-        The sum in the normalization includes every element of the probe array.
-        The amplitude scale is derived from the brightest measured diffraction
-        pattern:
-
-        $$
-        P_{\max} = \sqrt{\max_j \sum_{x,y} I_j(x,y)}
-        $$
-
-        Here, $I_j(x,y)$ is the measured intensity at detector pixel $(x,y)$
-        in frame $j$. The correction preserves the probe shape and phase while
+        The sum in the normalization runs over every element of the probe array
+        (all modes). $I_{\mathrm{m},j}(x,y)$ is the measured intensity at
+        detector pixel $(x,y)$ in frame $j$. The correction preserves the probe shape and phase while
         placing its total power on the scale of the experimental data, reducing
         large amplitude corrections at the beginning of reconstruction.
 
@@ -377,14 +368,12 @@ class BaseEngine(object):
         For `absorbingProbeBoundary`, a smooth super-Gaussian window is defined as
 
         $$
-        W(x,y) = \exp\left[-\left(\frac{x^2+y^2}{2\sigma^2}\right)^{10}\right]
+        W_P(x,y) = \exp\left[-\left(\frac{x^2+y^2}{2\sigma^2}\right)^{10}\right],
+        \qquad \sigma = \frac{3}{4}\,\frac{N_p d_{xp}}{2.355},
         $$
 
-        where
-
-        $$
-        \sigma = \frac{3}{4}\frac{N_p dx_p}{2.355}
-        $$
+        and `applyConstraints()` blends it in as $P \leftarrow (1-a)\,P + a\,P\,W_P$
+        with $a$ = `absorbingProbeBoundaryAleph`.
 
         For `probeBoundary`, a circular support window is generated from the
         entrance pupil diameter.
@@ -1129,7 +1118,7 @@ class BaseEngine(object):
         their pixel-coordinate difference and the probe-plane pixel size:
 
         $$
-        s_x = |x_2-x_1|dx_p,\qquad s_y = |y_2-y_1|dx_p
+        s_x = |x_2-x_1|\,d_{xp},\qquad s_y = |y_2-y_1|\,d_{xp}
         $$
 
         The linear overlap is estimated from the radial scan displacement and
@@ -1241,8 +1230,8 @@ class BaseEngine(object):
         e_j = \sum_{x,y} E_j(x,y)
         $$
 
-        where $E_j(x,y)$ is the absolute difference between measured and estimated
-        detector intensities. If `FourierMaskSwitch` is enabled, the detector error
+        where $E_j = |I_{\mathrm{m},j} - I_{\mathrm{e},j}|$ is the absolute
+        difference between measured and estimated detector intensities. If `FourierMaskSwitch` is enabled, the detector error
         is weighted by the Fourier mask $W$:
 
         $$
@@ -1253,7 +1242,7 @@ class BaseEngine(object):
         energy:
 
         $$
-        \tilde{e}_j = \frac{e_j}{E_j^{\mathrm{meas}} + 10^{-20}}
+        \tilde{e}_j = \frac{e_j}{\sum_{x,y} I_{\mathrm{m},j}(x,y) + 10^{-20}}
         $$
 
         The total error for the current iteration is then
@@ -1295,7 +1284,7 @@ class BaseEngine(object):
         The pixel-wise detector error is defined as
 
         $$
-        E(x,y) = \left|I_{\mathrm{measured}}(x,y) - I_{\mathrm{estimated}}(x,y)\right|.
+        E(x,y) = \left|I_{\mathrm{m}}(x,y) - I_{\mathrm{e}}(x,y)\right|.
         $$
 
         If `saveMemory` is disabled, the full detector-error map is stored in
@@ -1357,30 +1346,57 @@ class BaseEngine(object):
         The estimated intensity is calculated from the propagated field as
 
         $$
-        I_{\mathrm{estimated}}(x,y)=\sum_m |\Psi_m(x,y)|^2.
+        I_{\mathrm{e}}(x,y)=\sum_{\mathrm{modes}} |\Psi(x,y)|^2.
         $$
 
         For the standard intensity constraint, the detector-plane field is scaled
         by
 
         $$
-        f(x,y)=\sqrt{\frac{I_{\mathrm{measured}}(x,y)}{I_{\mathrm{estimated}}(x,y)+\epsilon}},
+        f(x,y)=\sqrt{\frac{I_{\mathrm{m}}(x,y)}{I_{\mathrm{e}}(x,y)+\epsilon}},
         $$
 
         so that
 
         $$
-        \Psi_{\mathrm{updated}}(x,y)=\Psi(x,y)f(x,y).
+        \Psi'(x,y)=f(x,y)\,\Psi(x,y).
         $$
 
         Alternative projection rules are selected through
         ``params.intensityConstraint``. The current implementation supports
         ``"standard"``, ``"fluctuation"``, ``"exponential"``,
-        ``"poisson"``, and ``"interferometric"``.
+        ``"poisson"``, and ``"interferometric"``. ``"fluctuation"`` fits one
+        intensity scale per frame, for a source whose power fluctuates;[^marchesini2013]
+        ``"interferometric"`` adds an external reference wave $R$,
+        $I_{\mathrm{e}} = |\Psi + R|^2$.[^loetgering2023][^du2021]
 
         Depending on the active parameters, the method may additionally apply
         constrained-pixel-sum decompression, adaptive denoising, Fourier masking,
-        background estimation, or an interferometric reference update.
+        background estimation, or an interferometric reference update. With
+        `backgroundModeSwitch`, a background $B$ is added to $I_{\mathrm{e}}$
+        and updated after the projection as
+        $B \leftarrow B\,\bigl(1 + (\sqrt{f} - 1)/J\bigr)^2$, with $J$ the
+        number of frames.[^li2016]
+
+        [^marchesini2013]: S. Marchesini, A. Schirotzek, C. Yang, H.-T. Wu,
+            and F. Maia, "Augmented projections for ptychographic imaging,"
+            Inverse Problems 29, 115009 (2013).
+            https://doi.org/10.1088/0266-5611/29/11/115009
+
+        [^loetgering2023]: L. Loetgering et al., "PtyLab.m/py/jl: a
+            cross-platform, open-source inverse modeling toolbox for
+            conventional and Fourier ptychography," Opt. Express 31,
+            13763 (2023), Sec. 5.9.
+            https://doi.org/10.1364/OE.485370
+
+        [^du2021]: M. Du, L. Loetgering, K. S. E. Eikema, and S. Witte,
+            "Ptychographic optical coherence tomography," Opt. Lett. 46,
+            1337 (2021).
+            https://doi.org/10.1364/OL.416144
+
+        [^li2016]: P. Li, "Investigations and improvements in ptychographic
+            imaging," PhD thesis, University of Sheffield (2016), Sec. 5.2.
+            https://etheses.whiterose.ac.uk/id/eprint/16713/
 
         The constrained detector-plane field is finally propagated back to the
         object plane.
@@ -1535,7 +1551,7 @@ class BaseEngine(object):
 
     def decompressionProjection(self, positionIndex):
         r"""
-            Construct a high-resolution measured intensity for the
+        Construct a high-resolution measured intensity for the
         constrained-pixel-sum projection.
 
         The current high-resolution estimated intensity is divided into blocks
@@ -1544,27 +1560,33 @@ class BaseEngine(object):
         For each detector block, the predicted low-resolution intensity is
 
         $$
-        \hat{I}^{\mathrm{LR}}_{mn} = \sum_{i,j \in \mathrm{block}_{mn}} I_{\mathrm{estimated}}(i,j)
+        \hat{I}^{\mathrm{LR}}_{mn} = \sum_{i,j \in \mathrm{block}_{mn}} I_{\mathrm{e}}(i,j)
         $$
 
         A block-wise correction factor is calculated from the measured
         low-resolution diffraction intensity:
 
         $$
-        S_{mn} = \frac{I^{\mathrm{LR}}_{\mathrm{measured},mn}}{\hat{I}^{\mathrm{LR}}_{mn} + \epsilon}
+        S_{mn} = \frac{I^{\mathrm{LR}}_{\mathrm{m},mn}}{\hat{I}^{\mathrm{LR}}_{mn} + \epsilon}
         $$
 
         The factor is expanded over the corresponding high-resolution block
         and used to construct an effective high-resolution measured intensity:
 
         $$
-        I^{\mathrm{HR}}_{\mathrm{measured}}(i,j) = I_{\mathrm{estimated}}(i,j) S_{mn}
+        I^{\mathrm{HR}}_{\mathrm{m}}(i,j) = I_{\mathrm{e}}(i,j)\, S_{mn}
         $$
 
         This preserves the current estimate of the sub-pixel intensity
         distribution while enforcing that the summed intensity in each
         high-resolution block matches the experimentally measured
-        low-resolution pixel intensity.
+        low-resolution pixel intensity.[^batey2014]
+
+        [^batey2014]: D. J. Batey, T. B. Edo, C. Rau, U. Wagner, Z. D. Pešić,
+            T. A. Waigh, and J. M. Rodenburg, "Reciprocal-space up-sampling
+            from real-space oversampling in x-ray ptychography,"
+            Phys. Rev. A 89, 043812 (2014).
+            https://doi.org/10.1103/PhysRevA.89.043812
 
         Args:
             positionIndex (int):
@@ -1790,7 +1812,14 @@ class BaseEngine(object):
         $$
 
         and similarly for $g_y$, where $C_k$ is the correlation obtained for the
-        candidate shift $(\Delta y_k,\Delta x_k)$.
+        candidate shift $(\Delta y_k,\Delta x_k)$.[^zhang2013]
+
+        [^zhang2013]: F. Zhang, I. Peterson, J. Vila-Comamala, A. Diaz,
+            F. Berenguer, R. Bean, B. Chen, A. Menzel, I. K. Robinson, and
+            J. M. Rodenburg, "Translation position determination in
+            ptychographic coherent diffraction imaging," Opt. Express 21,
+            13592 (2013).
+            https://doi.org/10.1364/OE.21.013592
 
         The estimated correction is scaled by the position-correction feedback
         factor and accumulated into the position search direction used by
@@ -2067,6 +2096,21 @@ class BaseEngine(object):
         so enabling multiple constraints may cause later operations to act on the
         result of earlier ones.
 
+        For several wavelengths, `probeSpectralPowerCorrectionSwitch` scales
+        each probe to a known spectrum[^batey2014mux] and `couplingSwitch`
+        blends each probe with its spectral neighbours.[^loetgering2021]
+
+        [^batey2014mux]: D. J. Batey, D. Claus, and J. M. Rodenburg,
+            "Information multiplexing in ptychography," Ultramicroscopy 138,
+            13 (2014).
+            https://doi.org/10.1016/j.ultramic.2013.12.003
+
+        [^loetgering2021]: L. Loetgering, X. Liu, A. C. C. De Beurs, M. Du,
+            G. Kuijper, K. S. E. Eikema, and S. Witte, "Tailoring spatial
+            entropy in extreme ultraviolet focused beams for multispectral
+            ptychography," Optica 8, 130 (2021).
+            https://doi.org/10.1364/OPTICA.410007
+
         Args:
             loop (int):
                 Current reconstruction iteration.
@@ -2245,9 +2289,6 @@ class BaseEngine(object):
                 allmerits=allmerits,
             )
 
-        # if self.params.OPRP and loop % self.params.OPRP_tsvd_interval == 0:
-        #     self.reconstruction.probe_storage.tsvd()
-
     def orthogonalization(self):
         r"""
         Orthogonalize mixed-state probe or object modes.
@@ -2257,7 +2298,7 @@ class BaseEngine(object):
         Conceptually, the transformed modes are
 
         $$
-        P'_k(x,y) = \sum_j U_{kj}P_j(x,y)
+        P'_k(x,y) = \sum_l U_{kl}P_l(x,y)
         $$
 
         where $U$ is the modal transformation returned by `orthogonalizeModes()`.
@@ -2271,12 +2312,16 @@ class BaseEngine(object):
         where
 
         $$
-        \tilde{\lambda}_k = \frac{\lambda_k}{\sum_j \lambda_j}
+        \tilde{\lambda}_k = \frac{\lambda_k}{\sum_l \lambda_l}
         $$
 
         are the normalized modal eigenvalues. A purity of one
         corresponds to a single dominant mode, while lower values indicate a
-        stronger mixed-state contribution.
+        stronger mixed-state contribution.[^thibault2013]
+
+        [^thibault2013]: P. Thibault and A. Menzel, "Reconstructing state
+            mixtures from diffraction measurements," Nature 494, 68 (2013).
+            https://doi.org/10.1038/nature11806
 
         If momentum acceleration is enabled, the same modal transformation is
         applied to the corresponding momentum and buffer arrays so that all
@@ -2345,7 +2390,6 @@ class BaseEngine(object):
 
                         # if self.comStabilizationSwitch:
                         #     self.comStabilization()
-            # self.reconstruction.probe_storage.push(self.reconstruction.probe, None, len(self.experimentalData.ptychogram), force=True)
 
         elif self.reconstruction.nosm > 1:
             # orthogonalize the object for each wavelength and each slice
@@ -2410,17 +2454,17 @@ class BaseEngine(object):
         The current probe center is estimated as
 
         $$
-        x_c = \frac{\sum_{x,y}X_p(x,y)A(x,y)}{d_{xp}\sum_{x,y}A(x,y)}
+        x_c = \frac{\sum_{x,y}X_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
         $$
 
         and
 
         $$
-        y_c = \frac{\sum_{x,y}Y_p(x,y)A(x,y)}{d_{xp}\sum_{x,y}A(x,y)}
+        y_c = \frac{\sum_{x,y}Y_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
         $$
 
-        where $A(x,y)$ is the probe amplitude and $d_{xp}$ is the probe-plane
-        pixel size. The resulting coordinates are rounded to integer pixel
+        where $P$ is the first probe mode of the first wavelength and $d_{xp}$
+        is the probe-plane pixel size. The resulting coordinates are rounded to integer pixel
         shifts.
 
         If the probe center is displaced by more than approximately one pixel,
@@ -2451,9 +2495,6 @@ class BaseEngine(object):
         # print('Center of mass:', yc, xc)
         # shift only if necessary
         if xc**2 + yc**2 > 1:
-            # self.reconstruction.probe_storage._push_hard(self.reconstruction.probe, 100)
-            # self.reconstruction.probe_storage.roll(-yc, -xc)
-
             # shift probe
             self.reconstruction.probe = xp.roll(
                 self.reconstruction.probe, (-yc, -xc), axis=(-2, -1)
@@ -2490,23 +2531,24 @@ class BaseEngine(object):
         The current probe is propagated to the detector plane, where its
         estimated intensity is compared with `experimentalData.emptyBeam`.
 
-        The detector-plane probe is scaled by
+        The detector-plane probe $\Psi_P$ is rescaled to the measured
+        empty-beam intensity $I_{\mathrm{empty}}$,
 
         $$
-        f(x,y) = \sqrt{\frac{I_{\mathrm{empty}}(x,y)}{I_{\mathrm{probe}}(x,y)+\epsilon}}
-        $$
-
-        and updated as
-
-        $$
-        \Psi_{\mathrm{updated}}(x,y) = \Psi(x,y)f(x,y)
+        \Psi_P \leftarrow \Psi_P \sqrt{\frac{I_{\mathrm{empty}}}{\sum_{\mathrm{modes}} |\Psi_P|^2 + \epsilon}},
         $$
 
         so that the measured detector-plane amplitude is enforced while the
         current phase estimate is retained.
 
         The constrained field is then propagated back to the probe plane and
-        stored in `reconstruction.probe`.
+        stored in `reconstruction.probe`. This is the modulus-enforced probe
+        (MEP) constraint.[^gardner2017]
+
+        [^gardner2017]: D. F. Gardner et al., "Subwavelength coherent imaging
+            of periodic samples using a 13.5 nm tabletop high-harmonic light
+            source," Nat. Photonics 11, 259 (2017), Eqs. (3)-(4).
+            https://doi.org/10.1038/nphoton.2017.33
 
         If `FourierMaskSwitch` is enabled, the modulus constraint is applied only
         inside the active Fourier mask, while the detector-plane field outside
@@ -2541,37 +2583,28 @@ class BaseEngine(object):
 
         self.detector2object()
 
-        if self.params.OPRP:
-            pass
-            # self.probes.append(self.reconstruction.esw.reshape(-))
-
         self.reconstruction.probe = self.reconstruction.esw
 
     def adaptiveDenoising(self):
         r"""
         Apply an adaptive amplitude-domain noise-floor correction.
 
-        The measured and estimated detector intensities are converted to
-        amplitudes.
-
-        A global noise level is estimated from their mean amplitude difference:
-
-        $$
-        n = \left|\left\langle A_{\mathrm{meas}} - A_{\mathrm{est}} \right\rangle\right|
-        $$
-
-        The estimated noise floor is subtracted from the measured amplitude and
-        negative values are clipped to zero:
+        A global noise level is estimated from the mean difference between the
+        measured and estimated amplitudes, and removed from the measured
+        amplitude, with negative values clipped to zero:
 
         $$
-        A'_{\mathrm{meas}} = \max(A_{\mathrm{meas}} - n, 0)
+        n = \left|\left\langle \sqrt{I_{\mathrm{m}}} - \sqrt{I_{\mathrm{e}}} \right\rangle\right|,
+        \qquad I_{\mathrm{m}} \leftarrow \max\!\left(\sqrt{I_{\mathrm{m}}} - n,\; 0\right)^2 .
         $$
 
-        The corrected measured intensity is then reconstructed as
+        Fan et al. separate noise by the same amplitude difference, per pixel
+        with an adaptive threshold; here it is one global level.[^fan2017]
 
-        $$
-        I'_{\mathrm{meas}} = \left(A'_{\mathrm{meas}}\right)^2
-        $$
+        [^fan2017]: Y. Fan, J. Sun, Q. Chen, M. Wang, and C. Zuo, "Adaptive
+            denoising method for Fourier ptychographic microscopy,"
+            Opt. Commun. 404, 23 (2017), Sec. 2.2.
+            https://doi.org/10.1016/j.optcom.2017.05.026
 
         Notes:
             This method modifies `reconstruction.Imeasured` in place and is
@@ -2605,7 +2638,7 @@ class BaseEngine(object):
         engine's `objectPatchUpdate()` implementation:
 
         $$
-        O_{\mathrm{data}} = U_{\mathrm{engine}}(O_j,\Delta\Psi_j)
+        O_{\mathrm{data}} = U_{\mathrm{engine}}(O_j,\Delta\psi_j)
         $$
 
         where $U_{\mathrm{engine}}$ denotes the object-update rule implemented by

@@ -1,5 +1,7 @@
 """Numerical and API checks for the optional Torch engine."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -102,6 +104,17 @@ def test_classic_constraints_are_skipped_with_a_warning(engine):
         engine.reconstruct()
     # Left on in params, for the next classic run.
     assert engine.params.orthogonalizationSwitch and engine.params.couplingSwitch
+
+
+def test_intensity_constraint_is_not_read(engine):
+    # The detector model comes from engine.lossFunction; the classic rule is
+    # neither checked nor changed, so the next classic run still uses it.
+    engine.params.intensityConstraint = "interferometric"
+    engine.numIterations = 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        engine.reconstruct()
+    assert engine.params.intensityConstraint == "interferometric"
 
 
 def _run_mpie(engine, iterations):

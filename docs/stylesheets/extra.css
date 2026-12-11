@@ -65,3 +65,21 @@
   transform: translateY(-2px);
   box-shadow: var(--md-shadow-z2);
 }
+
+/* Parameter Reference (docs/cpm/configuration.md): one collapsible "param" box per
+   setting. Coloured with the theme's primary colour instead of the note blue. */
+.md-typeset .admonition.param,
+.md-typeset details.param {
+  border-color: var(--md-primary-fg-color);
+  margin: 0.4em 0;
+  font-size: inherit; /* body text size; the theme draws admonitions smaller */
+}
+.md-typeset .param > .admonition-title,
+.md-typeset .param > summary {
+  background-color: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent);
+  font-weight: normal;
+}
+.md-typeset .param > .admonition-title::before,
+.md-typeset .param > summary::before {
+  background-color: var(--md-primary-fg-color);
+}

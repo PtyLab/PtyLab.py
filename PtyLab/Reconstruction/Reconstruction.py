@@ -357,18 +357,6 @@ class Reconstruction(object):
             "H",
         ]
 
-    # @property
-    # def probe(self):
-    #     # convenience function. Updates the temporary probe. Nothing in probe is updated
-    #     # return self._probe
-    #     return self.probe_storage.get_temporary()#_probe_storage.get(None)
-    #
-    # @probe.setter
-    # def probe(self, new_probe):
-    #     # ignore this for now
-    #     # self._probe = new_probe
-    #     # self.probe_storage.set_temporary(new_probe)
-
     def copyAttributesFromExperiment(self, data: ExperimentalData):
         """
         Copy reconstruction-relevant attributes from the experimental data.
@@ -666,23 +654,6 @@ class Reconstruction(object):
         else:
             self.initialProbe = "circ"
             self.initialObject = "ones"
-
-    def prepare_probe(self, i):
-        """
-        Replace the current probe with a selected TSVD probe estimate.
-
-        This method is intended for OPRP implementations and must be overridden
-        by a reconstruction class that provides the corresponding probe estimates.
-
-        Args:
-            i (int):
-                Index of the TSVD probe estimate to use.
-
-        Raises:
-            NotImplementedError:
-                Always raised by the base ``Reconstruction`` implementation.
-        """
-        raise NotImplementedError()
 
     def initializeObjectProbe(self, force=True):
         """
@@ -1447,7 +1418,12 @@ class Reconstruction(object):
         The selected object or probe field is propagated over a range of axial
         positions around the current propagation distance. A focus metric is
         evaluated at each plane and used to compute a momentum-based update of
-        ``zo``.
+        $z_o$. The default total-variation metric follows zPIE.[^loetgering2020zpie]
+
+        [^loetgering2020zpie]: L. Loetgering, M. Du, K. S. E. Eikema, and
+            S. Witte, "zPIE: an autofocusing algorithm for ptychography,"
+            Opt. Lett. 45, 2030 (2020).
+            https://doi.org/10.1364/OL.389492
 
         Args:
             params (Params):

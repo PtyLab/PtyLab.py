@@ -37,13 +37,13 @@ class mPIE(BaseEngine):
     As in ePIE, the exit-wave correction at scan position $j$ is
 
     $$
-    \Delta\Psi_j = \Psi'_j - \Psi_j
+    \Delta\psi_j = \psi'_j - \psi_j
     $$
 
     For conventional ptychography, the object update is regularized as
 
     $$
-    O'_j = O_j + \beta_O \frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}\Delta\Psi_j
+    O'_j = O_j + \beta_O \frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}\Delta\psi_j
     $$
 
     where $P_{\max}=\max |P|^2$, $\beta_O$ controls the object update
@@ -52,7 +52,7 @@ class mPIE(BaseEngine):
     The probe is updated analogously:
 
     $$
-    P' = P + \beta_P \frac{O_j^*}{\alpha_P O_{\max} + (1-\alpha_P)|O_j|^2}\Delta\Psi_j
+    P' = P + \beta_P \frac{O_j^*}{\alpha_P O_{\max} + (1-\alpha_P)|O_j|^2}\Delta\psi_j
     $$
 
     where $O_{\max}=\max |O_j|^2$, and $\alpha_P$ and $\beta_P$ control
@@ -189,7 +189,7 @@ class mPIE(BaseEngine):
         exit surface wave
 
         $$
-        \Psi_j = O_j P
+        \psi_j = O_j P
         $$
 
         which is propagated to the detector plane and constrained by the measured
@@ -197,7 +197,7 @@ class mPIE(BaseEngine):
         exit-wave correction is
 
         $$
-        \Delta\Psi_j = \Psi'_j - \Psi_j
+        \Delta\psi_j = \psi'_j - \psi_j
         $$
 
         The object and probe are then updated using the mPIE/rPIE update rules
@@ -413,16 +413,16 @@ class mPIE(BaseEngine):
         For conventional ptychography, the probe weighting is
 
         $$
-        W_P =\frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}
+        w_P =\frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}
         $$
 
         and the object patch is updated according to
 
         $$
-        O'_j =O_j + \beta_O \sum W_P\Delta\Psi_j
+        O'_j =O_j + \beta_O \sum w_P\Delta\psi_j
         $$
 
-        where $\Delta\Psi_j$ is the exit-wave correction, $\beta_O$ is
+        where $\Delta\psi_j$ is the exit-wave correction, $\beta_O$ is
         `betaObject`, and $\alpha_O$ is `alphaObject`.
 
         The parameter `alphaObject` controls the balance between global
@@ -433,7 +433,7 @@ class mPIE(BaseEngine):
         probe-amplitude weighting is applied:
 
         $$
-        W_P^{\mathrm{FPM}} =\frac{|P|}{P_{\max}}\frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}
+        w_P^{\mathrm{FPM}} =\frac{|P|}{P_{\max}}\frac{P^*}{\alpha_O P_{\max} + (1-\alpha_O)|P|^2}
         $$
 
         In the multidimensional PtyLab representation, the object correction is
@@ -485,25 +485,25 @@ class mPIE(BaseEngine):
         The object weighting is then calculated as
 
         $$
-        W_O = \frac{O_j^*}{\alpha_P O_{\max} + (1-\alpha_P)|O_j|^2}
+        w_O = \frac{O_j^*}{\alpha_P O_{\max} + (1-\alpha_P)|O_j|^2}
         $$
 
         and the probe is updated according to
 
         $$
-        P' = P + w\beta_P\sum W_O\Delta\Psi_j
+        P' = P + w_j\beta_P\sum w_O\Delta\psi_j
         $$
 
-        where $\Delta\Psi_j$ is the exit-wave correction, $\beta_P$ is
-        `betaProbe`, $\alpha_P$ is `alphaProbe`, and $w$ is the optional
+        where $\Delta\psi_j$ is the exit-wave correction, $\beta_P$ is
+        `betaProbe`, $\alpha_P$ is `alphaProbe`, and $w_j$ is the optional
         intensity-dependent update weight.
 
         The parameter `alphaProbe` controls the balance between global
         normalization by the maximum object intensity and local normalization by
         the spatially varying object intensity.
 
-        By default, $w=1$. If `params.weigh_probe_updates_by_intensity` is
-        enabled in `reconstruct()`, $w$ is set to the relative intensity of the
+        By default, $w_j=1$. If `params.weigh_probe_updates_by_intensity` is
+        enabled in `reconstruct()`, $w_j$ is set to the relative intensity of the
         current diffraction frame.
 
         In the current multidimensional PtyLab representation, the probe
