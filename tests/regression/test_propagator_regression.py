@@ -62,8 +62,7 @@ def test_propagator_output_golden(regression_dataset, propagator):
     field = reconstruction.probe.copy()
     reconstruction.esw = field
     _, forward = Operators.Operators.object2detector(field, params, reconstruction)
-    # BaseEngine.intensityProjection sets reconstruction.ESW before propagating
-    # back; propagate_twoStepPolychrome_inv reads it, so mirror that here.
+    # mirror BaseEngine.intensityProjection, which sets ESW before propagating back
     reconstruction.ESW = forward
     _, back = Operators.Operators.detector2object(forward, params, reconstruction)
 

@@ -99,6 +99,35 @@ def test_propagator_round_trip_is_identity(propagator):
     )
 
 
+def test_twostep_polychrome_inverse_is_the_adjoint():
+    """The inverse must be the adjoint, <P x, y> = <x, P^H y>, and keep esw.
+
+    H is band-limited, so P^H P is not the identity; the adjoint still holds.
+    The engines update with eswUpdate - esw, so esw must come back unchanged.
+    """
+    experimentalData, reconstruction, params, monitor, engine = easyInitialize(
+        "example:simulation_cpm"
+    )
+    params.gpuSwitch = False
+    params.propagatorType = "twoStepPolychrome"
+    params.fftshiftSwitch = False
+    reconstruction.nlambda = 3
+    reconstruction.spectralDensity = reconstruction.wavelength * np.array(
+        [1.0, 1.1, 1.2]
+    )
+    np.random.seed(0)
+    reconstruction.initializeObjectProbe()
+
+    x = reconstruction.probe.copy()
+    y = np.random.randn(*x.shape) + 1j * np.random.randn(*x.shape)
+    reconstruction.esw = x
+    _, Px = Operators.Operators.object2detector(x, params, reconstruction)
+    esw, PHy = Operators.Operators.detector2object(y, params, reconstruction)
+
+    assert esw is x
+    assert np.vdot(Px, y) == pytest.approx(np.vdot(x, PHy), rel=1e-6)
+
+
 @pytest.mark.parametrize("propagator", ALL_ROUND_TRIP_PROPAGATORS)
 def test_propagator_is_linear(propagator):
     """Every propagator must be a linear operator: P(a*x) == a*P(x).
