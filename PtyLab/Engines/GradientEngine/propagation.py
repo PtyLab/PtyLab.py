@@ -5,7 +5,7 @@ Propagation of a Torch field, independent of optimization and monitoring.
 import numpy as np
 import torch
 
-from PtyLab.Operators._propagation_kernels import __make_quad_phase as make_quad_phase
+from PtyLab.Operators._propagation_kernels import quad_phase
 from PtyLab.Operators.Operators import aspw, scaledASP
 
 
@@ -125,7 +125,7 @@ class KernelPropagator:
 
         dummy = np.zeros((r.Np, r.Np), dtype=np.complex64)
         if self.propagator == "fresnel":
-            kernels = (make_quad_phase(r.zo, r.wavelength, r.Np, r.dxp, False),)
+            kernels = (quad_phase(r.zo, r.wavelength, r.Np, r.dxp),)
         elif self.propagator == "asp":
             _, transfer = aspw(dummy, r.zo, r.wavelength, r.Lp)
             # Match propagate_ASP's unshifted FFT implementation, including odd grids.
