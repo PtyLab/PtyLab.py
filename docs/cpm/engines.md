@@ -47,7 +47,11 @@ for loop, positionLoop in engine.reconstruct_stepwise():
 ```python
 engine.betaObject = 0.25   # object update step size (0 < beta ≤ 1)
 engine.betaProbe = 0.25    # probe update step size (0 < beta ≤ 1)
+engine.batchSize = 1       # mPIE only: scan positions updated together
 ```
+
+??? note "`batchSize` (mPIE): faster GPU runs"
+    mPIE updates `batchSize` scan positions at once (default `1`, one at a time). On a GPU, `8` to `32` runs several times faster per iteration and usually reaches a lower error in the same time, though each iteration converges less. Batches support only CPM with the `"standard"` intensity constraint; other switches (TV, position correction, background, …) raise an error.
 
 ### mqNewton / qNewton
 

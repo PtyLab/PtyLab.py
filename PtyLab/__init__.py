@@ -9,7 +9,7 @@ from typing import Tuple
 
 
 def easyInitialize(
-    filename: Path,
+    filename: Path | str,
     engine: Engines.BaseEngine = Engines.ePIE,
     operationMode="CPM",
     dummyMonitor=False,
@@ -18,8 +18,9 @@ def easyInitialize(
     Initialize the main PtyLab components for CPM or FPM reconstruction.
 
     Args:
-        filename (Path):
-            Path to the experimental data file.
+        filename (str or Path):
+            Path to the experimental data file, or a bundled example such as
+            ``"example:simulation_cpm"``.
 
         engine (Engines.BaseEngine, optional):
             EReconstruction engine class to instantiate.

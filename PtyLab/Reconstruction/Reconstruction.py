@@ -311,6 +311,11 @@ class Reconstruction(object):
     probe_stack: Any
     Iestimated: Any
     Imeasured: Any
+    esw: Any  # exit wave(s) of the current position or batch
+    eswUpdate: Any
+    ESW: Any
+    detectorError: Any  # per-position |Im - Ie|, or 0 with params.saveMemory
+    errorAtPos: Any
     error: Any  # history per iteration: a list or a NumPy array, by engine
 
     def __init__(self, data: ExperimentalData, params: Params):

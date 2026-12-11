@@ -20,6 +20,7 @@ from PtyLab.utils.gpuUtils import (
     transfer_fields_to_cpu,
     transfer_fields_to_gpu,
 )
+from PtyLab.utils import gpuKernels
 from PtyLab.utils.utils import circ, fft2c, orthogonalizeModes
 
 try:
@@ -1319,8 +1320,8 @@ class BaseEngine(object):
         """
         # find out wether or not to use the GPU
         xp = getArrayModule(self.reconstruction.Iestimated)
-        self.currentDetectorError = abs(
-            self.reconstruction.Imeasured - self.reconstruction.Iestimated
+        self.currentDetectorError = gpuKernels.abs_diff(
+            self.reconstruction.Imeasured, self.reconstruction.Iestimated
         )
 
         # todo saveMemory implementation
@@ -1425,11 +1426,14 @@ class BaseEngine(object):
             )[-1]
         else:
             self.reconstruction.Iestimated = xp.sum(
-                xp.abs(self.reconstruction.ESW) ** 2, axis=(0, 1, 2)
+                gpuKernels.abs2(self.reconstruction.ESW), axis=(0, 1, 2)
             )[-1]
-            self.logger.debug(
-                f"Estimated intensity: {self.reconstruction.Iestimated.sum()}, Measured: {self.experimentalData.ptychogram[positionIndex].sum()}"
-            )
+            # the f-string sums on the GPU and copies to the host, which stalls
+            # every position, so only build it when debug output is on
+            if self.logger.isEnabledFor(logging.DEBUG):
+                self.logger.debug(
+                    f"Estimated intensity: {self.reconstruction.Iestimated.sum()}, Measured: {self.experimentalData.ptychogram[positionIndex].sum()}"
+                )
         if self.params.backgroundModeSwitch:
             self.reconstruction.Iestimated += self.reconstruction.background
 
@@ -1493,9 +1497,9 @@ class BaseEngine(object):
             self.params.intensityConstraint == "standard"
             or self.params.intensityConstraint == "interferometric"
         ):
-            frac = xp.sqrt(
-                self.reconstruction.Imeasured
-                / (self.reconstruction.Iestimated + gimmel)
+            # sqrt(Im / (Ie + gimmel)), one kernel on the GPU
+            frac = gpuKernels.amplitude_ratio(
+                self.reconstruction.Imeasured, self.reconstruction.Iestimated, gimmel
             )
 
         else:

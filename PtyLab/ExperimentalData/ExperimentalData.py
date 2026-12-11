@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -100,6 +101,9 @@ class ExperimentalData:
 
         Geometric quantities are expected in SI units, with distances given in meters.
     """
+
+    # detector weight mask, set by BaseEngine when params.FourierMaskSwitch is on
+    W: Any
 
     def __init__(self, filename=None, operationMode="CPM"):
         self.logger = logging.getLogger("ExperimentalData")
