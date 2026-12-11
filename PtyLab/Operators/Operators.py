@@ -411,8 +411,10 @@ def propagate_twoStepPolychrome(
         isGpuArray(fields),
     )
     if inverse:
+        # adjoint of the forward chain, steps in reverse order:
+        # u = F^{-1}[H^* F[Q^* F^{-1}[u_out]]]
         result = ifft2c(
-            fft2c(fields * quadratic_phase.conj()) * transfer_function.conj()
+            fft2c(ifft2c(fields) * quadratic_phase.conj()) * transfer_function.conj()
         )
         return reconstruction.esw, result
     else:
@@ -427,11 +429,6 @@ def propagate_twoStepPolychrome_inv(
     """
     Back-propagate a field using the two-step polychrome method.
 
-    Both the input field and the detector-plane field stored in
-    ``reconstruction.ESW`` are back-propagated. The latter is returned as
-    the first element of the result, while the back-propagated input field
-    is returned as the second element.
-
     Args:
         fields (np.ndarray):
             Complex-valued detector-plane field to back-propagate. NumPy
@@ -442,8 +439,7 @@ def propagate_twoStepPolychrome_inv(
             ``propagate_twoStepPolychrome``.
 
         reconstruction (Reconstruction):
-            Reconstruction object containing the detector-plane field
-            ``reconstruction.ESW`` and the propagation parameters.
+            Reconstruction object providing the propagation parameters.
 
         z (float, optional):
             Propagation distance in meters. If None,
@@ -452,19 +448,15 @@ def propagate_twoStepPolychrome_inv(
 
     Returns:
         tuple:
-            Tuple containing the back-propagated
-            ``reconstruction.ESW`` and the back-propagated input field.
+            Tuple containing the unchanged ``reconstruction.esw`` and the
+            back-propagated field.
 
     """
-    F = propagate_twoStepPolychrome(fields, params, reconstruction, inverse=True, z=z)[
-        1
-    ]
-    G = propagate_twoStepPolychrome(
-        reconstruction.ESW, params, reconstruction, inverse=True, z=z
-    )[
-        1
-    ]  # tODO: What is G here? Why are we not returning reconstruction.esw?
-    return G, F
+    # The engines compute their update as DELTA = eswUpdate - esw, so the
+    # first entry must stay the unchanged exit wave, as in the other inverses.
+    return propagate_twoStepPolychrome(
+        fields, params, reconstruction, inverse=True, z=z
+    )
 
 
 def propagate_scaledASP(

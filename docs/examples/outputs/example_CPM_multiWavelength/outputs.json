@@ -1,5 +1,5 @@
 {
- "code": "5d07d0d0288984c4158d89c7867574f8515053b51fab9c243740140b971aef8a",
+ "code": "e2b0ac8bf94cc8868b98d9cf3ec3cdcb11c521c77992187ac0c837f27ada5794",
  "cells": [
   "",
   "",
@@ -8,7 +8,7 @@
   "```text\nFound encoder with shape (890, 2)\n```\n\n![](outputs/example_CPM_multiWavelength/cell06_1.png)\n",
   "",
   "",
-  "![](outputs/example_CPM_multiWavelength/cell11_0.png)\n",
+  "",
   "```text\nStarting mPIE: 100 iterations on the GPU\n```\n\n![](outputs/example_CPM_multiWavelength/cell13_0.png)\n",
   "![](outputs/example_CPM_multiWavelength/cell15_0.png)\n",
   "```text\nThe reconstruction results (all) have been saved\nSaved monitor figure reconstruction_reconstruction.png\n```\n"
