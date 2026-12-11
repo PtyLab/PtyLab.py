@@ -1,8 +1,5 @@
 # PtyLab.py
 
-!!! note "Work in Progress 🚧"
-    This documentation is currently work in progress, so some details may be missing. Please open an [issue](https://github.com/PtyLab/PtyLab.py/issues) if something does not match the code.
-
 PtyLab is an inverse modeling toolbox for **conventional (CPM)** and **Fourier (FPM)** ptychography in a unified framework. See the [paper](https://opg.optica.org/oe/fulltext.cfm?uri=oe-31-9-13763&id=529026) for details. If you like the package, drop a star and if you use this in your research, please [cite](#citation) us too.
 
 <div class="grid cards" markdown>
