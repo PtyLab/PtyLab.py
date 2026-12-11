@@ -215,10 +215,13 @@ plt.show()
 # Finally, compare the two object reconstructions:
 
 # %%
+object_mixed = mixed.object[0, 0, 0, 0]
 fig, axes = plt.subplots(1, 2, figsize=(10, 4.8))
 for ax, rec, title in zip(axes, [single, mixed], ["1 mode", "4 modes"]):
-    ax.imshow(np.abs(rec.object[0, 0, 0, 0]), cmap="gray")
-    ax.set_title(f"Object amplitude, {title}")
+    obj = rec.object[0, 0, 0, 0]
+    obj = obj * np.exp(1j * np.angle(np.vdot(obj, object_mixed)))  # same global phase
+    hsvplot(obj, ax=ax)
+    ax.set_title(f"Object, {title}")
     ax.axis("off")
 plt.tight_layout()
 plt.show()
