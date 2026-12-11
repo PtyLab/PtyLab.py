@@ -146,10 +146,10 @@ plt.show()
 # %%
 def show_estimates(reconstruction, title):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), layout="constrained")
-    axes[0].imshow(np.abs(reconstruction.object[0, 0, 0, 0]), cmap="gray")
-    axes[0].set_title("object amplitude")
-    axes[0].axis("off")
     # hue = phase, brightness = amplitude, as in the monitor
+    hsvplot(reconstruction.object[0, 0, 0, 0], ax=axes[0])
+    axes[0].set_title("object")
+    axes[0].axis("off")
     hsvplot(reconstruction.probe[0, 0, 0, 0], ax=axes[1])
     axes[1].set_title("probe (first mode)")
     fig.suptitle(title)
@@ -212,10 +212,13 @@ for k, ax in enumerate(axes):
 plt.show()
 
 # %%
+object_mixed = mixed.object[0, 0, 0, 0]
 fig, axes = plt.subplots(1, 2, figsize=(10, 4.8), layout="constrained")
 for ax, rec, title in zip(axes, [single, mixed], ["1 mode", "4 modes"]):
-    ax.imshow(np.abs(rec.object[0, 0, 0, 0]), cmap="gray")
-    ax.set_title(f"object amplitude, {title}")
+    obj = rec.object[0, 0, 0, 0]
+    obj = obj * np.exp(1j * np.angle(np.vdot(obj, object_mixed)))  # same global phase
+    hsvplot(obj, ax=ax)
+    ax.set_title(f"object, {title}")
     ax.axis("off")
 plt.show()
 
