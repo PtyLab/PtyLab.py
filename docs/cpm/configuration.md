@@ -435,43 +435,6 @@ Used only by the `OPR` engine. See the [OPR example](../examples/example_OPR.md)
 
 ---
 
-## Purity calibration
-
-Used only by the `purityPIE` engine. It runs one `mPIE` reconstruction per candidate value and keeps the one whose probe purity $\mu$ (see `orthogonalizationSwitch`) is highest. A wrong $z_o$ or $\lambda$ distorts the geometry and lowers $\mu$. See the [purity calibration example](../examples/example_purityCalibration.md).
-
-**Paper:** [Liu et al., Opt. Lett. 50, 1581 (2025)](https://doi.org/10.1364/OL.543865).
-
-??? param "`purityCalibrationTarget` = `"z"`: what to calibrate"
-    `"z"` for the sample–detector distance $z_o$, `"wavelength"` for $\lambda$.
-
-    | Setting | Default | Meaning |
-    |---------|---------|---------|
-    | `purityAdaptive` | `True` | Adaptive search (below) instead of a fixed grid |
-    | `purityMaxEvaluations` | `50` | Upper limit on the number of candidate reconstructions |
-    | `puritySeed` | `0` | Random seed each candidate starts from, so candidates differ only in the calibrated value; `None` leaves the random state alone |
-
-??? param "Fixed grid: `purityZScanRange` = `100e-6`, `purityZScanPoints` = `11`"
-    With `purityAdaptive = False`, evaluates evenly spaced candidates
-
-    $$
-    z_o \in [\,z_{o,0} - R,\; z_{o,0} + R\,]
-    $$
-
-    around the initial distance $z_{o,0}$, with $R$ = `purityZScanRange` (metres) and `purityZScanPoints` values. For the wavelength, `purityWavelengthScanRange` = `1e-9` and `purityWavelengthScanPoints` = `11` play the same role. `purityZScanPlot` and `purityWavelengthScanPlot` (`True`) show the purity curve.
-
-??? param "Adaptive search: `purityZInitialStep` = `200e-6` and friends"
-    Starts at the current value, finds the direction in which $\mu$ grows, then lengthens the step while $\mu$ keeps rising ($\Delta \leftarrow g\,\Delta$) and shortens it around the best candidate ($\Delta \leftarrow s\,\Delta$). It stops when the step falls below the minimum, the purity gain is below the tolerance, or `purityMaxEvaluations` is reached.
-
-    | z setting | Wavelength setting | Default (z / wavelength) | Symbol |
-    |-----------|--------------------|--------------------------|--------|
-    | `purityZInitialStep` | `purityWavelengthInitialStep` | `200e-6` / `0.1e-9` | first $\Delta$ |
-    | `purityZStepGrowth` | `purityWavelengthStepGrowth` | `1.5` | $g$ |
-    | `purityZStepShrink` | `purityWavelengthStepShrink` | `0.5` | $s$ |
-    | `purityZMinStep` | `purityWavelengthMinStep` | `20e-6` / `0.01e-9` | smallest $\Delta$ |
-    | `purityZPurityTolerance` | `purityWavelengthPurityTolerance` | `1e-5` | smallest useful gain in $\mu$ |
-
----
-
 ## GPU, memory and output
 
 ??? param "`gpuSwitch` = `True` if CuPy finds a GPU: run on the GPU"

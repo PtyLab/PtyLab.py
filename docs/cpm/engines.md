@@ -92,6 +92,20 @@ params.OPR_alpha = 0.05       # feedback strength
 params.OPR_orthogonalize_modes = True
 ```
 
+### purityPIE (purity calibration)
+
+Runs one `mPIE` reconstruction per candidate $z_o$ or $\lambda$ and keeps the one with the highest probe purity. It needs `reconstruction.npsm >= 2`. The scan settings are engine attributes:
+
+```python
+engine = Engines.purityPIE(reconstruction, experimentalData, params, monitor)
+engine.purityCalibrationTarget = "z"  # or "wavelength"
+engine.purityAdaptive = True          # False: fixed grid
+engine.purityMaxEvaluations = 12
+best_z, best_purity = engine.reconstruct()
+```
+
+All settings and defaults are listed under [`purityPIE.initializePurityParams`](../api/engines.md#PtyLab.Engines.purityPIE.purityPIE.initializePurityParams). The [purity calibration example](../examples/example_purityCalibration.md) calibrates both. Paper: [Liu et al., Opt. Lett. 50, 1581 (2025)](https://doi.org/10.1364/OL.543865).
+
 ## Which engine to choose
 
 ```mermaid
