@@ -91,9 +91,7 @@ monitor.probePlotContrast = 1
 params = Params()
 # params.gpuSwitch is detected automatically: True if CuPy finds a GPU
 params.positionOrder = "random"  # 'sequential' or 'random'
-params.propagatorType = (
-    "Fraunhofer"  # Fraunhofer Fresnel ASP scaledASP polychromeASP scaledPolychromeASP
-)
+params.propagatorType = "twoStepPolychrome"  # far field scaled per wavelength
 params.probePowerCorrectionSwitch = False
 params.modulusEnforcedProbeSwitch = True
 params.comStabilizationSwitch = True
@@ -107,11 +105,18 @@ params.couplingAleph = 0.5
 # ## Reconstruction
 # `nlambda` is set to the number of wavelengths, so the object and probe arrays get one entry per wavelength. The wavelengths are mutually incoherent, so the model adds their diffraction intensities:
 #
-# $$I_j(\mathbf{q}) = \sum_{\lambda=1}^{n_\lambda} \left|\mathcal{F}\left\{P_\lambda(\mathbf{r})\,O_\lambda(\mathbf{r}-\mathbf{r}_j)\right\}\right|^2,$$
+# $$I_j(\mathbf{q}) = \sum_{\lambda=1}^{n_\lambda} \left|\mathcal{P}_\lambda\left\{P_\lambda(\mathbf{r})\,O_\lambda(\mathbf{r}-\mathbf{r}_j)\right\}\right|^2,$$
 #
-# where $I_j$ is the modeled pattern at scan position $\mathbf{r}_j$, $\mathbf{q}$ the detector coordinate, $P_\lambda$ and $O_\lambda$ the probe and object at wavelength $\lambda$, $\mathcal{F}$ the Fraunhofer propagator and $n_\lambda$ = `nlambda`.
+# where $I_j$ is the modeled pattern at scan position $\mathbf{r}_j$, $\mathbf{q}$ the detector coordinate, $P_\lambda$ and $O_\lambda$ the probe and object at wavelength $\lambda$, $\mathcal{P}_\lambda$ the propagator to the detector and $n_\lambda$ = `nlambda`.
 #
-# All probes start as the same circle with a diverging (quadratic) phase.
+# The far-field pattern grows with the wavelength, by 20 % from 709 to 851 nm, but all wavelengths share one detector grid. A plain Fraunhofer propagator ignores this. `twoStepPolychrome` handles it in two steps, with the reference wavelength $\lambda_0$ (the first entry of `spectralDensity`):
+#
+# - **Step 1, per wavelength:** propagate the exit wave $\psi_\lambda = P_\lambda O_\lambda$ over the short extra distance $z(1-\lambda_0/\lambda)$, which is zero for $\lambda_0$ itself: $\tilde\psi_\lambda = \mathcal{A}_{z(1-\lambda_0/\lambda)}\{\psi_\lambda\}$.
+# - **Step 2, shared:** one Fraunhofer step at $\lambda_0$, the same for all wavelengths: $\mathcal{P}_\lambda\{\psi_\lambda\} = \mathcal{F}\{Q_{\lambda_0}\,\tilde\psi_\lambda\}$.
+#
+# Here $\mathcal{A}_d$ is angular-spectrum propagation over distance $d$, $z$ = `zo` the sample-detector distance, $Q_{\lambda_0}$ the Fresnel quadratic phase for $\lambda_0$ and $z$, and $\mathcal{F}$ the Fourier transform. After both steps, every wavelength lands on the right detector coordinates.
+#
+# All probes start as the same flat circle.
 
 # %%
 reconstruction = Reconstruction(experimentalData, params)
@@ -122,20 +127,6 @@ reconstruction.nlambda = len(reconstruction.spectralDensity)
 reconstruction.initialProbe = "circ"
 reconstruction.initialObject = "ones"
 reconstruction.initializeObjectProbe()
-
-# # customize initial probe quadratic phase
-reconstruction.probe = reconstruction.probe * np.exp(
-    1.0j
-    * 2
-    * np.pi
-    / reconstruction.wavelength
-    * (reconstruction.Xp**2 + reconstruction.Yp**2)
-    / (1 * 2e-2)
-)
-
-hsvmodeplot(
-    np.squeeze(reconstruction.probe), pixelSize=reconstruction.dxp, axisUnit="mm"
-)
 
 # %% [markdown]
 # ## Run mPIE
@@ -150,7 +141,7 @@ mPIE.reconstruct()
 
 # %% [markdown]
 # ## Result
-# The monitor shows all 7 objects side by side, which makes each one small. Below is the object at the shortest and longest wavelength, cropped to the scanned area (brightness is the amplitude, hue the phase).
+# Below is the object at the shortest and longest wavelength, cropped to the scanned area (brightness is the amplitude, hue the phase).
 
 # %%
 c, h = reconstruction.No // 2, 350  # object center and half-width of the scanned area, in pixels
