@@ -183,7 +183,6 @@ class BaseEngine(object):
         # check miscellaneous quantities specific for certain Engines
         self._checkMISC()
         self._checkFFT()
-        # self._initializeQuadraticPhase()
         self._initialProbePowerCorrection()
         self._probeWindow()
         self._initializeErrors()
@@ -272,9 +271,8 @@ class BaseEngine(object):
                 Replacement reconstruction state. If None, the current
                 reconstruction object is retained.
         """
-        self.experimentalData = experimentalData
-        if reconstruction is not None:
-            self.reconstruction = reconstruction
+        self.changeExperimentalData(experimentalData)
+        self.changeOptimizable(reconstruction)
 
     def _initializePCParameters(self):
         """
@@ -293,17 +291,10 @@ class BaseEngine(object):
             self.D = np.zeros(
                 (self.experimentalData.numFrames, 2)
             )  # position search direction
-            # predefine shifts
-            rmax = 2
-            dy, dx = np.mgrid[-rmax : rmax + 1, -rmax : rmax + 1]
-
-            # self.rowShifts = dy.flatten()#np.array([-1, -1, -1, 0, 0, 0, 1, 1, 1])
+            # the 3 x 3 trial shifts of the local correlation search
             self.rowShifts = np.array([-1, -1, -1, 0, 0, 0, 1, 1, 1])
-            # self.colShifts = dx.flatten()#np.array([-1, 0, 1, -1, 0, 1, -1, 0, 1])
             self.colShifts = np.array([-1, 0, 1, -1, 0, 1, -1, 0, 1])
             self.startAtIteration = 1
-            self.meanEncoder00 = np.mean(self.experimentalData.encoder[:, 0]).copy()
-            self.meanEncoder01 = np.mean(self.experimentalData.encoder[:, 1]).copy()
 
     def _initializeErrors(self):
         """
@@ -661,18 +652,7 @@ class BaseEngine(object):
                 "probeWindow",
             ],
             self.logger,
-        )  # '.probeWindow = cp.array(self.probeWindow)
-
-        # reconstruction parameters
-        # self.reconstruction.probe = cp.array(self.reconstruction.probe, cp.complex64)
-        # self.reconstruction.object = cp.array(self.reconstruction.object, cp.complex64)
-        # self.reconstruction.detectorError = cp.array(self.reconstruction.detectorError, cp.float32)
-
-        # if self.params.momentumAcceleration:
-        #     self.reconstruction.probeBuffer = cp.array(self.reconstruction.probeBuffer, cp.complex64)
-        #     self.reconstruction.objectBuffer = cp.array(self.reconstruction.objectBuffer, cp.complex64)
-        #     self.reconstruction.probeMomentum = cp.array(self.reconstruction.probeMomentum, cp.complex64)
-        #     self.reconstruction.objectMomentum = cp.array(self.reconstruction.objectMomentum, cp.complex64)
+        )
 
         # for doing the coordinate transform and especially the otherwise slow interpolation of aPIE on the gpu
         if hasattr(self.params, "aPIEflag"):
@@ -692,45 +672,6 @@ class BaseEngine(object):
                 self.wavelength = self.reconstruction.wavelength
 
                 transfer_fields_to_gpu(self, fields_to_transfer, self.logger)
-                # self.ptychogramUntransformed = cp.array(self.ptychogramUntransformed)
-                # self.Uq = cp.array(self.Uq)
-                # self.Vq = cp.array(self.Vq)
-                # self.theta = cp.array(self.reconstruction.theta)
-                # self.wavelength = cp.array(self.reconstruction.wavelength)
-                # self.Xd = cp.array(self.Xd)
-                # self.Yd = cp.array(self.Yd)
-                # self.dxd = cp.array(self.dxd)
-                # self.zo = cp.array(self.zo)
-                # self.experimentalData.W = cp.array(self.experimentalData.W)
-
-        # non-reconstruction parameters
-        # if hasattr(self.experimentalData, 'ptychogramDownsampled'):
-        #     self.experimentalData.ptychogramDownsampled = cp.array(self.experimentalData.ptychogramDownsampled,
-        #                                                            cp.float32)
-        # else:
-        #     self.experimentalData.ptychogram = cp.array(self.experimentalData.ptychogram, cp.float32)
-
-        # propagators
-        # if self.params.propagatorType == 'Fresnel':
-        #     self.reconstruction.quadraticPhase = cp.array(self.reconstruction.quadraticPhase)
-        # elif self.params.propagatorType == 'ASP' or self.params.propagatorType == 'polychromeASP':
-        #     self.reconstruction.transferFunction = cp.array(self.reconstruction.transferFunction)
-        # elif self.params.propagatorType == 'scaledASP' or self.params.propagatorType == 'scaledPolychromeASP':
-        #     self.reconstruction.Q1 = cp.array(self.reconstruction.Q1)
-        #     self.reconstruction.Q2 = cp.array(self.reconstruction.Q2)
-        # elif self.params.propagatorType == 'twoStepPolychrome':
-        #     self.reconstruction.quadraticPhase = cp.array(self.reconstruction.quadraticPhase)
-        #     self.reconstruction.transferFunction = cp.array(self.reconstruction.transferFunction)
-
-        # other parameters
-        # if self.params.backgroundModeSwitch:
-        #     self.reconstruction.background = cp.array(self.reconstruction.background)
-        # if self.params.absorbingProbeBoundary or self.params.probeBoundary:
-
-        # if self.params.modulusEnforcedProbeSwitch:
-        #     self.experimentalData.emptyBeam = cp.array(self.experimentalData.emptyBeam)
-        # if self.params.intensityConstraint == 'interferometric':
-        #     self.reconstruction.reference = cp.array(self.reconstruction.reference)
 
     def _move_data_to_cpu(self):
         """
@@ -740,8 +681,6 @@ class BaseEngine(object):
         respective container classes, together with engine-specific fields such
         as the probe window.
         """
-        # reconstruction parameters
-
         self.reconstruction._move_data_to_cpu()
         self.experimentalData._move_data_to_cpu()
         transfer_fields_to_cpu(
@@ -751,59 +690,6 @@ class BaseEngine(object):
             ],
             self.logger,
         )
-
-        # self.reconstruction.move_to_CPU()
-        # self.params.move_to_CPU()
-
-        # self.reconstruction.probe = asNumpyArray(self.reconstruction.probe)
-        # self.reconstruction.object = asNumpyArray(self.reconstruction.object)
-
-        # if self.params.momentumAcceleration:
-        # reconstruction_fields_to_transfer = ['probeBuffer', 'objectBuffer', 'probeMomentum',' objectMomentum']
-        # for field in reconstruction_fields_to_transfer:
-        #
-        #     setattr(self.reconstruction, field,)
-        # self.reconstruction.probeBuffer = self.reconstruction.probeBuffer.get()
-        # self.reconstruction.objectBuffer = self.reconstruction.objectBuffer.get()
-        # self.reconstruction.probeMomentum = self.reconstruction.probeMomentum.get()
-        # self.reconstruction.objectMomentum = self.reconstruction.objectMomentum.get()
-
-        # for doing the coordinate transform and especially the otherwise slow interpolation of aPIE on the gpu
-        # if hasattr(self.params, 'aPIEflag'):
-        #     if self.params.aPIEflag:
-        #         self.theta = self.theta.get()
-        #
-        # fields_to_transfer = ["theta", "probeWindow"]
-        # self.probeWindow = self.probeWindow.get()
-
-        # non-reconstruction parameters
-        # if hasattr(self.experimentalData, 'ptychogramDownsampled'):
-        #     self.experimentalData.ptychogramDownsampled = self.experimentalData.ptychogramDownsampled.get()
-        # else:
-        #     self.experimentalData.ptychogram = self.experimentalData.ptychogram.get()
-        # self.reconstruction.detectorError = self.reconstruction.detectorError.get()
-
-        # propagators
-        # if self.params.propagatorType == 'Fresnel':
-        # self.reconstruction.quadraticPhase = self.reconstruction.quadraticPhase.get()
-        # elif self.params.propagatorType == 'ASP' or self.params.propagatorType == 'polychromeASP':
-        #     self.reconstruction.transferFunction = self.reconstruction.transferFunction.get()
-        # elif self.params.propagatorType == 'scaledASP' or self.params.propagatorType == 'scaledPolychromeASP':
-        #     self.reconstruction.Q1 = self.reconstruction.Q1.get()
-        #     self.reconstruction.Q2 = self.reconstruction.Q2.get()
-        # elif self.params.propagatorType == 'twoStepPolychrome':
-        #     self.reconstruction.quadraticPhase = self.reconstruction.quadraticPhase.get()
-        #     self.reconstruction.transferFunction = self.reconstruction.transferFunction.get()
-
-        # other parameters
-        # if self.params.backgroundModeSwitch:
-        #     # self.reconstruction.background = self.reconstruction.background.get()
-        # if self.params.absorbingProbeBoundary or self.params.probeBoundary:
-
-        # if self.params.modulusEnforcedProbeSwitch:
-        #     self.experimentalData.emptyBeam = self.experimentalData.emptyBeam.get()
-        # # if self.params.intensityConstraint == 'interferometric':
-        #     self.reconstruction.reference = self.reconstruction.reference.get()
 
     def _checkGPU(self):
         """
@@ -1035,22 +921,6 @@ class BaseEngine(object):
         # this is the new estimate which will be processed later
         self.reconstruction.eswUpdate = eswUpdate
 
-    def fft2s(self):
-        """
-        Computes the fourier transform of the exit surface wave.
-        :return:
-        """
-        self.reconstruction.ESW = FT2(
-            self.reconstruction.esw, self.params.fftshiftSwitch
-        )
-
-    def ifft2s(self):
-        """Inverse FFT"""
-        # find out if this should be performed on the GPU
-        self.reconstruction.eswUpdate = IFT(
-            self.reconstruction.ESW, self.params.fftshiftSwitch
-        )
-
     def getBeamWidth(self):
         r"""
         Estimate the probe beam width from the second moment of its intensity.
@@ -1198,8 +1068,8 @@ class BaseEngine(object):
         # task 2: get area overlap
         # spatial frequency pixel size
         df = 1 / (self.reconstruction.Np * self.reconstruction.dxp)
-        # spatial frequency meshgrid
-        fx = np.arange(-self.reconstruction.Np // 2, self.reconstruction.Np // 2) * df
+        # spatial frequency meshgrid, zero at the fft2c centre Np // 2 (also for odd Np)
+        fx = (np.arange(self.reconstruction.Np) - self.reconstruction.Np // 2) * df
         Fx, Fy = np.meshgrid(fx, fx)
         # absolute value of probe and 2D fft
         P = abs(asNumpyArray(self.reconstruction.probe[:, 0, 0, -1, ...]))
@@ -1273,10 +1143,10 @@ class BaseEngine(object):
         self.reconstruction.errorAtPos = asNumpyArray(
             self.reconstruction.errorAtPos
         ) / asNumpyArray(self.experimentalData.energyAtPos + 1e-20)
-        eAverage = np.sum(self.reconstruction.errorAtPos)
+        eTotal = np.sum(self.reconstruction.errorAtPos)
 
         # append to error vector (for plotting error as function of iteration)
-        self.reconstruction.error = np.append(self.reconstruction.error, eAverage)
+        self.reconstruction.error = np.append(self.reconstruction.error, eTotal)
 
     def getRMSD(self, positionIndex):
         r"""
@@ -1696,90 +1566,6 @@ class BaseEngine(object):
 
             self.monitor.update(self._monitorFrame(**fields))
 
-            if self.params.positionCorrectionSwitch:
-                # show reconstruction
-                return
-                if (
-                    len(self.reconstruction.error) > self.startAtIteration
-                ):  # & (np.mod(loop,
-                    # self.monitor.figureUpdateFrequency) == 0):
-                    figure, ax = plt.subplots(
-                        1, 1, num=102, squeeze=True, clear=True, figsize=(5, 5)
-                    )
-                    ax.set_title("Estimated scan grid positions")
-                    ax.set_xlabel("(um)")
-                    ax.set_ylabel("(um)")
-                    # ax.set_xscale('symlog')
-                    (line1,) = plt.plot(
-                        (
-                            self.reconstruction.positions0[:, 1]
-                            - self.reconstruction.No // 2
-                            + self.reconstruction.Np // 2
-                        )
-                        * self.reconstruction.dxo
-                        * 1e6,
-                        (
-                            self.reconstruction.positions0[:, 0]
-                            - self.reconstruction.No // 2
-                            + self.reconstruction.Np // 2
-                        )
-                        * self.reconstruction.dxo
-                        * 1e6,
-                        "bo",
-                        label="before correction",
-                    )
-                    (line2,) = plt.plot(
-                        (
-                            self.reconstruction.positions[:, 1]
-                            - self.reconstruction.No // 2
-                            + self.reconstruction.Np // 2
-                        )
-                        * self.reconstruction.dxo
-                        * 1e6,
-                        (
-                            self.reconstruction.positions[:, 0]
-                            - self.reconstruction.No // 2
-                            + self.reconstruction.Np // 2
-                        )
-                        * self.reconstruction.dxo
-                        * 1e6,
-                        "yo",
-                        label="after correction",
-                    )
-                    # plt.xlabel('(um))')
-                    # plt.ylabel('(um))')
-                    # plt.show()
-                    plt.legend(handles=[line1, line2])
-                    plt.tight_layout()
-                    # plt.show(block=False)
-
-                    figure2, ax2 = plt.subplots(
-                        1, 1, num=103, squeeze=True, clear=True, figsize=(5, 5)
-                    )
-                    ax2.set_title("Displacement")
-                    ax2.set_xlabel("(um)")
-                    ax2.set_ylabel("(um)")
-                    plt.plot(
-                        self.D[:, 1] * self.reconstruction.dxo * 1e6,
-                        self.D[:, 0] * self.reconstruction.dxo * 1e6,
-                        "o",
-                    )
-                    # ax.set_xscale('symlog')
-                    plt.tight_layout()
-                    # plt.show(block=False)
-
-                    # elif np.mod(loop, self.monitor.figureUpdateFrequency) == 0:
-                    figure.show()
-                    figure2.show()
-                    figure.canvas.draw()
-                    figure.canvas.flush_events()
-                    figure2.canvas.draw()
-                    figure2.canvas.flush_events()
-                    # self.showReconstruction(loop)
-            # print('iteration:%i' %len(self.reconstruction.error))
-            # print('runtime:')
-            # print('error:')
-
         # Dump each iteration the current object
         if self.params.dump_obj:
             folder_path = "dumps"
@@ -1849,7 +1635,6 @@ class BaseEngine(object):
         if len(self.reconstruction.error) > self.startAtIteration:
             self.logger.debug("Calculating position correction")
             # position gradients
-            # shiftedImages = xp.zeros((self.rowShifts.shape + objectPatch.shape))
             # complex cross-correlation per trial shift; its magnitude is taken below
             cc = xp.zeros((len(self.rowShifts), 1), dtype=objectPatch.dtype)
 
@@ -1865,7 +1650,6 @@ class BaseEngine(object):
 
                 for shifts in range(len(self.rowShifts)):
                     tempShift = xp.roll(Opatch, self.rowShifts[shifts], axis=-2)
-                    # shiftedImages[shifts, ...] = xp.roll(tempShift, self.colShifts[shifts], axis=-1)
                     shiftedImages = xp.roll(tempShift, self.colShifts[shifts], axis=-1)
                     cc[shifts] = xp.squeeze(
                         xp.sum(shiftedImages.conj() * O[..., sy, sx], axis=(-2, -1))
@@ -1874,7 +1658,6 @@ class BaseEngine(object):
                     betaGrad = 1000
                     r = 3
             else:
-                # print('doing FT position correction')
                 ss = slice(
                     -self.params.positionCorrectionSwitch_radius,
                     self.params.positionCorrectionSwitch_radius + 1,
@@ -1895,10 +1678,7 @@ class BaseEngine(object):
                 cc = xcor.flatten()
                 betaGrad = 5
                 r = 10
-                # dy, dx = xp.unravel_index(xp.argmax(xcor), xcor.shape)
-                # dx = dx.get()
-            # truncated cross - correlation
-            # cc = xp.squeeze(xp.sum(shiftedImages.conj() * self.reconstruction.object[..., sy, sx], axis=(-2, -1)))
+            # magnitude of the cross-correlation per trial shift
             cc = abs(cc)
 
             normFactor = xp.sum(Opatch.conj() * Opatch, axis=(-2, -1)).real
@@ -1908,7 +1688,6 @@ class BaseEngine(object):
             grad_y = betaGrad * xp.sum(
                 (cc.T - xp.mean(cc)) / normFactor * xp.array(self.rowShifts)
             )
-            # r = np.clip(self.params.positionCorrectionSwitch_radius//5, 3, self.reconstruction.Np//10) # maximum shift in pixels?
 
             if abs(grad_x) > r:
                 grad_x = r * grad_x / abs(grad_x)
@@ -2186,7 +1965,6 @@ class BaseEngine(object):
             )
 
             # experimental: also apply in fourier space
-            # self.reconstruction.probe = ifft2c(fft2c(self.reconstruction.probe)*self.probeWindow)
 
         # Todo: objectSmoothenessSwitch,probeSmoothenessSwitch,
         if self.params.probeSmoothenessSwitch:
@@ -2331,8 +2109,10 @@ class BaseEngine(object):
         applied to the corresponding momentum and buffer arrays so that all
         reconstruction state variables remain expressed in the same modal basis.
 
-        If only multiple object modes are present, the analogous procedure is
-        applied to the object modes and `purityObject` is updated.
+        Multiple object modes are orthogonalized the same way and update
+        `purityObject`. Probe and object modes can both be orthogonalized: the
+        intensity $\sum_{k,l}|\mathcal{F}(P_k O_l)|^2$ is unchanged by a unitary
+        mixing of either set.
 
         Notes:
             Probe modes are orthogonalized independently for each wavelength and
@@ -2392,10 +2172,7 @@ class BaseEngine(object):
                             )
                         )
 
-                        # if self.comStabilizationSwitch:
-                        #     self.comStabilization()
-
-        elif self.reconstruction.nosm > 1:
+        if self.reconstruction.nosm > 1:
             # orthogonalize the object for each wavelength and each slice
             for id_l in range(self.reconstruction.nlambda):
                 for id_s in range(self.reconstruction.nslice):
@@ -2441,9 +2218,6 @@ class BaseEngine(object):
                             )
                         )
 
-        else:
-            pass
-
     def comStabilization(self):
         r"""
         Stabilize the probe center of mass to suppress translational drift.
@@ -2458,18 +2232,14 @@ class BaseEngine(object):
         The current probe center is estimated as
 
         $$
-        x_c = \frac{\sum_{x,y}X_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
+        x_c = \frac{\sum_{x,y} x\,|P(x,y)|^2}{\sum_{x,y}|P(x,y)|^2},
+        \qquad
+        y_c = \frac{\sum_{x,y} y\,|P(x,y)|^2}{\sum_{x,y}|P(x,y)|^2}
         $$
 
-        and
-
-        $$
-        y_c = \frac{\sum_{x,y}Y_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
-        $$
-
-        where $P$ is the first probe mode of the first wavelength and $d_{xp}$
-        is the probe-plane pixel size. The resulting coordinates are rounded to integer pixel
-        shifts.
+        where $|P|^2$ is the probe intensity summed over wavelengths and probe
+        modes, and $x, y$ are pixel offsets from the centre pixel `Np // 2`
+        (the zero of `fft2c`). The centre is rounded to whole pixels.
 
         If the probe center is displaced by more than approximately one pixel,
         both the probe and object are shifted by `(-yc, -xc)` to recenter the
@@ -2484,29 +2254,23 @@ class BaseEngine(object):
         """
         self._logOnce("Doing probe com stabilization every iteration")
         xp = getArrayModule(self.reconstruction.probe)
-        # calculate center of mass of the probe (for multislice cases, the probe for the last slice is used)
+        # centre of mass of the total probe intensity: summed over wavelengths and
+        # probe modes, last slice for multislice; (Np, Np)
         P2 = xp.sum(
             abs(self.reconstruction.probe[:, :, :, -1, ...]) ** 2, axis=(0, 1, 2)
         )
-        P2 = abs(self.reconstruction.probe[0, 0, 0, -1]) ** 2
-        demon = xp.sum(P2) * self.reconstruction.dxp
-        xc = int(
-            xp.around(xp.sum(xp.array(self.reconstruction.Xp, xp.float32) * P2) / demon)
-        )
-        yc = int(
-            xp.around(xp.sum(xp.array(self.reconstruction.Yp, xp.float32) * P2) / demon)
-        )
-        # print('Center of mass:', yc, xc)
+        # pixel offsets from the fft2c centre Np // 2, i.e. reconstruction.Xp / dxp
+        Np = P2.shape[-1]
+        offsets = xp.arange(Np, dtype=P2.dtype) - Np // 2
+        total = xp.sum(P2)
+        xc = int(xp.around(xp.sum(P2 * offsets[None, :]) / total))
+        yc = int(xp.around(xp.sum(P2 * offsets[:, None]) / total))
         # shift only if necessary
         if xc**2 + yc**2 > 1:
             # shift probe
             self.reconstruction.probe = xp.roll(
                 self.reconstruction.probe, (-yc, -xc), axis=(-2, -1)
             )
-            # for k in xp.arange(self.reconstruction.npsm):
-            #     self.reconstruction.probe[:, :, k, -1, ...] = \
-            #         xp.roll(self.reconstruction.probe[:, :, k, -1, ...], (-yc, -xc), axis=(-2, -1))
-            #     # for mPIE
             if self.params.momentumAcceleration:
                 self.reconstruction.probeMomentum = xp.roll(
                     self.reconstruction.probeMomentum, (-yc, -xc), axis=(-2, -1)
@@ -2580,7 +2344,7 @@ class BaseEngine(object):
                 1 - self.experimentalData.W
             )
         else:
-            self.reconstruction.ESW = self.reconstruction.ESW * np.sqrt(
+            self.reconstruction.ESW = self.reconstruction.ESW * xp.sqrt(
                 self.experimentalData.emptyBeam
                 / (1e-10 + xp.sum(abs(self.reconstruction.ESW) ** 2, axis=(0, 1, 2, 3)))
             )
@@ -2625,14 +2389,6 @@ class BaseEngine(object):
         Ameasured = Ameasured - noise
         Ameasured[Ameasured < 0] = 0
         self.reconstruction.Imeasured = Ameasured**2
-
-    def z_update(self, stepsize=0.01, roi_bounds=[0.3, 0.7], d=10):
-        """
-        Update Z based on TV
-        :param stepsize:
-        :return:
-        """
-        self.reconstruction.TV_autofocus()
 
     def objectPatchUpdate_TV(self, objectPatch: np.ndarray, DELTA: np.ndarray):
         r"""

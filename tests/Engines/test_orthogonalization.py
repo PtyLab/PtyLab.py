@@ -125,3 +125,51 @@ def test_device_failure_falls_back_to_the_host(caplog):
     assert np.allclose(
         asNumpyArray(on_device), asNumpyArray(fallback), rtol=1e-4, atol=1e-4 * scale
     )
+
+
+def test_probe_and_object_modes_are_both_orthogonalized(generate_simu_hdf5):
+    # With several probe and object modes both sets are orthogonalized (it used
+    # to be the probe modes only); the predicted intensity
+    # sum_kl |F(P_k O_l)|^2 does not change, since each is a unitary mixing.
+    data = ExperimentalData(str(generate_simu_hdf5), operationMode="CPM")
+    params = Params()
+    params.gpuSwitch = False
+    reconstruction = Reconstruction(data, params)
+    reconstruction.nosm, reconstruction.npsm = 2, 2
+    np.random.seed(SEED)
+    reconstruction.initializeObjectProbe()
+    # DummyMonitor is not annotated as a Monitor in the engines
+    engine = mPIE(reconstruction, data, params, DummyMonitor())  # ty: ignore[invalid-argument-type]
+    Np = reconstruction.Np
+    rng = np.random.default_rng(SEED)
+
+    def modes(shape):
+        return (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(
+            np.complex64
+        )
+
+    reconstruction.probe = modes(reconstruction.probe.shape)
+    reconstruction.object = modes(reconstruction.object.shape)
+    # mPIE keeps momentum buffers in the same mode basis
+    reconstruction.initializeObjectMomentum()
+    reconstruction.initializeProbeMomentum()
+
+    def intensity():
+        patch = reconstruction.object[..., :Np, :Np]  # (1, 2, 1, 1, Np, Np)
+        esw = patch * reconstruction.probe  # (1, 2, 2, 1, Np, Np)
+        return np.sum(abs(np.fft.fft2(esw)) ** 2, axis=(0, 1, 2, 3))
+
+    before = intensity()
+    engine.orthogonalization()
+
+    def overlaps(m):  # Gram matrix of the modes on axis 0
+        flat = m.reshape(m.shape[0], -1)
+        return flat.conj() @ flat.T
+
+    for gram in (
+        overlaps(reconstruction.probe[0, 0, :, 0]),
+        overlaps(reconstruction.object[0, :, 0, 0]),
+    ):
+        off_diagonal = gram - np.diag(np.diag(gram))
+        assert np.max(abs(off_diagonal)) < 1e-4 * np.max(abs(np.diag(gram)))
+    np.testing.assert_allclose(intensity(), before, rtol=1e-3)

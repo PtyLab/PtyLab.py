@@ -54,3 +54,46 @@ def test_position_correction_keeps_the_complex_correlation(engine_setup):
     with warnings.catch_warnings():
         warnings.simplefilter("error", np.exceptions.ComplexWarning)
         engine.reconstruct()
+
+
+def test_com_stabilization_centres_the_total_probe_intensity(engine_setup):
+    # A weak centred mode 0 next to a strong mode 1 six pixels to the right: the
+    # beam's centre of mass is ~6 pixels off, so probe and object roll back by 6.
+    # Centring on mode 0 alone (the old behaviour) would not move anything.
+    reconstruction, ePIE_engine = engine_setup
+    ePIE_engine.params.momentumAcceleration = False
+    Np = reconstruction.Np
+    r2 = (np.arange(Np) - Np // 2) ** 2
+    rows = np.exp(-r2 / 50.0)[:, None]
+    cols_centre = np.exp(-r2 / 50.0)[None, :]
+    cols_right = np.roll(cols_centre, 6, axis=-1)
+    probe = np.zeros((1, 1, 2, 1, Np, Np), dtype=np.complex64)
+    probe[0, 0, 0, 0] = 0.1 * rows * cols_centre
+    probe[0, 0, 1, 0] = rows * cols_right
+    reconstruction.probe = probe
+    object_before = reconstruction.object.copy()
+
+    ePIE_engine.comStabilization()
+
+    strong = abs(reconstruction.probe[0, 0, 1, 0])
+    assert np.unravel_index(strong.argmax(), strong.shape) == (Np // 2, Np // 2)
+    np.testing.assert_array_equal(
+        reconstruction.object, np.roll(object_before, -6, axis=-1)
+    )
+
+
+def test_com_stabilization_leaves_a_centred_probe_in_place(engine_setup):
+    # A probe exactly at the fft2c centre (Np // 2) must not move. The old
+    # linspace grid put its centre half a pixel off and rolled it by one pixel
+    # back and forth on every call.
+    reconstruction, ePIE_engine = engine_setup
+    ePIE_engine.params.momentumAcceleration = False
+    Np = reconstruction.Np
+    r2 = (np.arange(Np) - Np // 2) ** 2
+    probe = np.exp(-(r2[:, None] + r2[None, :]) / 50.0).astype(np.complex64)
+    reconstruction.probe = probe[None, None, None, None].copy()
+    object_before = reconstruction.object.copy()
+    for _ in range(3):
+        ePIE_engine.comStabilization()
+    np.testing.assert_array_equal(reconstruction.probe[0, 0, 0, 0], probe)
+    np.testing.assert_array_equal(reconstruction.object, object_before)

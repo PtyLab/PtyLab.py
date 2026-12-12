@@ -762,8 +762,8 @@ class AbsorbingProbeBoundary(Constraint):
     \sigma = \frac{3}{4}\,\frac{N_p}{2.355},
     $$
 
-    with $\mathbf{r}$ in pixels on the probe grid of `Reconstruction.xp`
-    (`linspace(-Np/2, Np/2, Np)`) and $a$ = `aleph`. $W$ is the
+    with $\mathbf{r}$ in pixels from the window centre `Np // 2` (the probe
+    grid of `Reconstruction.xp`) and $a$ = `aleph`. $W$ is the
     super-Gaussian window of `BaseEngine._probeWindow`: about 1 out to
     $0.4\,N_p$ from the centre and 0 beyond $0.5\,N_p$, so light near the
     window edges and corners decays by $1 - a$ per call while the beam is
@@ -823,10 +823,9 @@ class AbsorbingProbeBoundary(Constraint):
             torch.Tensor:
                 $W$ of shape `(size, size)`.
         """
-        # In pixels dxp cancels: |r|^2 / (2 sigma^2) with r on Reconstruction.xp's linspace grid.
-        x = torch.linspace(
-            -size / 2, size / 2, size, device=device, dtype=torch.float64
-        )
+        # In pixels dxp cancels: |r|^2 / (2 sigma^2) with r on Reconstruction.xp's grid,
+        # zero at the fft2c centre size // 2.
+        x = torch.arange(size, device=device, dtype=torch.float64) - size // 2
         sigma = 3 / 4 * size / 2.355
         radius2 = x[:, None] ** 2 + x[None, :] ** 2
         return torch.exp(-((radius2 / (2 * sigma**2)) ** 10)).to(dtype)

@@ -307,6 +307,9 @@ class Reconstruction(object):
         "NA",
     ]
 
+    # copied from the experimental data by copyAttributesFromExperiment
+    dxd: Any
+
     # Set by the engines during a run (NumPy or CuPy)
     probe_stack: Any
     Iestimated: Any
@@ -1263,8 +1266,8 @@ class Reconstruction(object):
 
     @property
     def xd(self):
-        """Detector coordinates 1D"""
-        return np.linspace(-self.Nd / 2, self.Nd / 2, int(self.Nd)) * self.dxd
+        """Detector coordinates 1D, zero at pixel Nd // 2 (the centre of fft2c)"""
+        return (np.arange(int(self.Nd)) - int(self.Nd) // 2) * self.dxd
 
     @property
     def Xd(self):
@@ -1298,9 +1301,9 @@ class Reconstruction(object):
 
     @property
     def xp(self):
-        """Probe coordinates 1D"""
+        """Probe coordinates 1D, zero at pixel Np // 2 (the centre of fft2c)"""
         try:
-            return np.linspace(-self.Np / 2, self.Np / 2, int(self.Np)) * self.dxp
+            return (np.arange(int(self.Np)) - int(self.Np) // 2) * self.dxp
         except AttributeError as e:
             raise AttributeError(
                 e, 'probe pixel number "Np" and/or probe sampling "dxp" not defined yet'
@@ -1347,9 +1350,9 @@ class Reconstruction(object):
 
     @property
     def xo(self):
-        """object coordinates 1D"""
+        """Object coordinates 1D, zero at pixel No // 2 (the centre of fft2c)"""
         try:
-            return np.linspace(-self.No / 2, self.No / 2, int(self.No)) * self.dxo
+            return (np.arange(int(self.No)) - int(self.No) // 2) * self.dxo
         except AttributeError as e:
             raise AttributeError(
                 e, 'object pixel number "No" and/or pixel size "dxo" not defined yet'

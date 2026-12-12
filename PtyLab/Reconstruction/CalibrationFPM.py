@@ -54,7 +54,8 @@ class IlluminationCalibration:
         )
         self.apertRadiusPixel_init = self.apertRadiusPixel
 
-        lens_range = np.linspace(-self.img_size / 2, self.img_size / 2, self.img_size)
+        # pixels from the fft2c centre img_size // 2
+        lens_range = np.arange(self.img_size) - self.img_size // 2
         xlens, ylens = np.meshgrid(lens_range, lens_range)
         self.CTF = np.abs(np.sqrt(xlens**2 + ylens**2) <= self.apertRadiusPixel)
         self.OTF = np.abs(np.sqrt(xlens**2 + ylens**2) <= 2 * self.apertRadiusPixel)
@@ -674,56 +675,48 @@ class IlluminationCalibration:
             positions post calibration.
         """
         self.initialize_error_search_space()
-        try:
-            plt.figure(3)
+        # pupil circle around each position, 3600 points
+        angles = np.mgrid[0:360:0.1] / 180.0 * np.pi
+        angles_x, angles_y = np.sin(angles), np.cos(angles)
+        figure = plt.figure(3)
+        # A GUI window steps through the images once (closing it stops early).
+        # Static canvases (Agg in scripts, notebooks) show the first image only:
+        # nobody can close them, and the old loop waited for that forever.
+        animate = figure.canvas.required_interactive_framework is not None
+        for idx in range(FT_ptychogram.shape[0] if animate else 1):
+            plt.clf()
+            plt.title("position calibration results, image {}".format(idx))
+            image = FT_ptychogram[idx, :, :]
 
-            while True:
-                angles_x = np.sin(np.mgrid[0:360:0.1] / 180.0 * np.pi)
-                angles_y = np.cos(np.mgrid[0:360:0.1] / 180.0 * np.pi)
-                for idx in range(FT_ptychogram.shape[0]):
-                    plt.clf()
+            initial_row = (
+                self.apertRadiusPixel_init * angles_x
+                + self.img_size / 2
+                + initialPositions[idx, 0]
+            )
+            initial_col = (
+                self.apertRadiusPixel_init * angles_y
+                + self.img_size / 2
+                + initialPositions[idx, 1]
+            )
+            final_row = (
+                self.apertRadiusPixel * angles_x
+                + self.img_size / 2
+                + calibrated_positions[idx, 0]
+            )
+            final_col = (
+                self.apertRadiusPixel * angles_y
+                + self.img_size / 2
+                + calibrated_positions[idx, 1]
+            )
 
-                    plt.title("position calibration results, image {}".format(idx))
-                    image = FT_ptychogram[idx, :, :]
-
-                    initial_row = (
-                        self.apertRadiusPixel_init * angles_x
-                        + self.img_size / 2
-                        + initialPositions[idx, 0]
-                    )
-                    initial_col = (
-                        self.apertRadiusPixel_init * angles_y
-                        + self.img_size / 2
-                        + initialPositions[idx, 1]
-                    )
-
-                    final_row = (
-                        self.apertRadiusPixel * angles_x
-                        + self.img_size / 2
-                        + calibrated_positions[idx, 0]
-                    )
-                    final_col = (
-                        self.apertRadiusPixel * angles_y
-                        + self.img_size / 2
-                        + calibrated_positions[idx, 1]
-                    )
-
-                    plt.imshow(image)
-                    plt.scatter(
-                        initial_col, initial_row, label="initial guess", c="g", s=1
-                    )
-                    plt.scatter(final_col, final_row, label="calibrated", c="r", s=1)
-                    legend = plt.legend(
-                        labels=["initial guess", "calibrated"], loc="upper right"
-                    )
-                    plt.pause(1)
-
-                    if not plt.fignum_exists(3):
-                        break
+            plt.imshow(image)
+            plt.scatter(initial_col, initial_row, label="initial guess", c="g", s=1)
+            plt.scatter(final_col, final_row, label="calibrated", c="r", s=1)
+            plt.legend(labels=["initial guess", "calibrated"], loc="upper right")
+            if animate:
+                plt.pause(1)
                 if not plt.fignum_exists(3):
                     break
-        except:
-            pass
         # plot the scattered positions
         plt.figure(4)
         x0 = initialPositions[:, 1]
