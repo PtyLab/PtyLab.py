@@ -413,7 +413,8 @@ class ExperimentalData:
         # Set the detector coordinates
         self.Nd = self.ptychogram.shape[-1]
         # Detector coordinates 1D
-        self.xd = np.linspace(-self.Nd / 2, self.Nd / 2, int(self.Nd)) * self.dxd
+        # zero at pixel Nd // 2, the centre of fft2c
+        self.xd = (np.arange(int(self.Nd)) - int(self.Nd) // 2) * self.dxd
         # Detector coordinates 2D
         self.Xd, self.Yd = np.meshgrid(self.xd, self.xd)
         # Detector size in SI units

@@ -10,7 +10,7 @@
   "![](outputs/example_differentiablePtychography/cell13_0.png)\n",
   "![](outputs/example_differentiablePtychography/cell15_0.png)\n\n![](outputs/example_differentiablePtychography/cell15_2.png)\n",
   "![](outputs/example_differentiablePtychography/cell16_0.png)\n",
-  "```text\nmode weights: [0.707 0.128 0.108 0.057]\n```\n\n![](outputs/example_differentiablePtychography/cell18_1.png)\n",
+  "```text\nmode weights: [0.711 0.119 0.106 0.064]\n```\n\n![](outputs/example_differentiablePtychography/cell18_1.png)\n",
   "![](outputs/example_differentiablePtychography/cell19_0.png)\n",
   "![](outputs/example_differentiablePtychography/cell21_0.png)\n\n![](outputs/example_differentiablePtychography/cell21_1.png)\n\n![](outputs/example_differentiablePtychography/cell21_3.png)\n",
   "```text\nThe reconstruction results (all) have been saved\nSaved monitor figure helicalbeam_gradient_reconstruction.png\nSaved monitor figure helicalbeam_gradient_history.png\n```\n",

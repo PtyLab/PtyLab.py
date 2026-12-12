@@ -2259,9 +2259,7 @@ class BaseEngine(object):
         P2 = xp.sum(
             abs(self.reconstruction.probe[:, :, :, -1, ...]) ** 2, axis=(0, 1, 2)
         )
-        # pixel offsets from the fft2c centre Np // 2; reconstruction.Xp is a
-        # linspace grid whose zero lies half a pixel off it, which rolled a
-        # centred probe back and forth by one pixel on every call
+        # pixel offsets from the fft2c centre Np // 2, i.e. reconstruction.Xp / dxp
         Np = P2.shape[-1]
         offsets = xp.arange(Np, dtype=P2.dtype) - Np // 2
         total = xp.sum(P2)

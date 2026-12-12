@@ -54,7 +54,8 @@ class IlluminationCalibration:
         )
         self.apertRadiusPixel_init = self.apertRadiusPixel
 
-        lens_range = np.linspace(-self.img_size / 2, self.img_size / 2, self.img_size)
+        # pixels from the fft2c centre img_size // 2
+        lens_range = np.arange(self.img_size) - self.img_size // 2
         xlens, ylens = np.meshgrid(lens_range, lens_range)
         self.CTF = np.abs(np.sqrt(xlens**2 + ylens**2) <= self.apertRadiusPixel)
         self.OTF = np.abs(np.sqrt(xlens**2 + ylens**2) <= 2 * self.apertRadiusPixel)
