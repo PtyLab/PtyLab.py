@@ -20,3 +20,15 @@ def test_change_optimizable(engine):
     optimizable2 = Reconstruction(experimentalData, Params())
     BR.changeOptimizable(optimizable2)
     assert BR.reconstruction is optimizable2
+
+
+def test_update_data_checks_the_types(engine):
+    # update_data goes through changeExperimentalData / changeOptimizable
+    BR, experimentalData = engine
+    optimizable2 = Reconstruction(experimentalData, Params())
+    BR.update_data(experimentalData, optimizable2)
+    assert BR.reconstruction is optimizable2
+    BR.update_data(experimentalData)  # None keeps the reconstruction
+    assert BR.reconstruction is optimizable2
+    with pytest.raises(TypeError):
+        BR.update_data(experimentalData, reconstruction="not a reconstruction")
