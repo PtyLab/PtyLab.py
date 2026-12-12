@@ -222,10 +222,10 @@ params.orthogonalizationSwitch = True
     Object and probe can drift together inside their arrays without changing the data fit. This setting measures the probe centre of mass
 
     $$
-    x_c = \frac{\sum X_p\, |P|^2}{d_{xp}\sum |P|^2}, \qquad y_c = \frac{\sum Y_p\, |P|^2}{d_{xp}\sum |P|^2}
+    x_c = \frac{\sum x\, |P|^2}{\sum |P|^2}, \qquad y_c = \frac{\sum y\, |P|^2}{\sum |P|^2}
     $$
 
-    (rounded to whole pixels, first mode, last slice) and, if it is off by more than one pixel, rolls probe and object by $(-y_c, -x_c)$. `True` runs it every iteration; an integer $N$ runs it every $N$ iterations.
+    ($|P|^2$ summed over wavelengths and probe modes, last slice; $x, y$ in pixels from the centre pixel `Np // 2`; rounded to whole pixels) and, if it is off by more than one pixel, rolls probe and object by $(-y_c, -x_c)$. `True` runs it every iteration; an integer $N$ runs it every $N$ iterations.
 
 ??? param "`couplingSwitch` = `False`, `couplingAleph` = `0.5`: couple neighbouring wavelengths"
     For `nlambda > 1`, each probe is blended with its spectral neighbours, assuming the probe changes slowly with wavelength:

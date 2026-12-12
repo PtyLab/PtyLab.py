@@ -2458,18 +2458,14 @@ class BaseEngine(object):
         The current probe center is estimated as
 
         $$
-        x_c = \frac{\sum_{x,y}X_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
+        x_c = \frac{\sum_{x,y} x\,|P(x,y)|^2}{\sum_{x,y}|P(x,y)|^2},
+        \qquad
+        y_c = \frac{\sum_{x,y} y\,|P(x,y)|^2}{\sum_{x,y}|P(x,y)|^2}
         $$
 
-        and
-
-        $$
-        y_c = \frac{\sum_{x,y}Y_p(x,y)\,|P(x,y)|^2}{d_{xp}\sum_{x,y}|P(x,y)|^2}
-        $$
-
-        where $P$ is the first probe mode of the first wavelength and $d_{xp}$
-        is the probe-plane pixel size. The resulting coordinates are rounded to integer pixel
-        shifts.
+        where $|P|^2$ is the probe intensity summed over wavelengths and probe
+        modes, and $x, y$ are pixel offsets from the centre pixel `Np // 2`
+        (the zero of `fft2c`). The centre is rounded to whole pixels.
 
         If the probe center is displaced by more than approximately one pixel,
         both the probe and object are shifted by `(-yc, -xc)` to recenter the
@@ -2484,18 +2480,19 @@ class BaseEngine(object):
         """
         self._logOnce("Doing probe com stabilization every iteration")
         xp = getArrayModule(self.reconstruction.probe)
-        # calculate center of mass of the probe (for multislice cases, the probe for the last slice is used)
+        # centre of mass of the total probe intensity: summed over wavelengths and
+        # probe modes, last slice for multislice; (Np, Np)
         P2 = xp.sum(
             abs(self.reconstruction.probe[:, :, :, -1, ...]) ** 2, axis=(0, 1, 2)
         )
-        P2 = abs(self.reconstruction.probe[0, 0, 0, -1]) ** 2
-        demon = xp.sum(P2) * self.reconstruction.dxp
-        xc = int(
-            xp.around(xp.sum(xp.array(self.reconstruction.Xp, xp.float32) * P2) / demon)
-        )
-        yc = int(
-            xp.around(xp.sum(xp.array(self.reconstruction.Yp, xp.float32) * P2) / demon)
-        )
+        # pixel offsets from the fft2c centre Np // 2; reconstruction.Xp is a
+        # linspace grid whose zero lies half a pixel off it, which rolled a
+        # centred probe back and forth by one pixel on every call
+        Np = P2.shape[-1]
+        offsets = xp.arange(Np, dtype=P2.dtype) - Np // 2
+        total = xp.sum(P2)
+        xc = int(xp.around(xp.sum(P2 * offsets[None, :]) / total))
+        yc = int(xp.around(xp.sum(P2 * offsets[:, None]) / total))
         # print('Center of mass:', yc, xc)
         # shift only if necessary
         if xc**2 + yc**2 > 1:
