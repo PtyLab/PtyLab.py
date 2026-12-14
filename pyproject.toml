@@ -24,9 +24,9 @@ gui = [
     "pyqtgraph>=0.13",
     "PySide6-Essentials>=6.2",  # only QtCore/QtGui/QtWidgets
 ]
-# GPU support (CuPy, CUDA 12). CUDA 12 builds also run on CUDA 13 drivers. The
-# `ctk` extra (pip CUDA libraries) exists from CuPy 14 on.
-gpu = ["cupy-cuda12x[ctk]>=14; sys_platform != 'darwin'"]
+# GPU support (CuPy, CUDA 12). CUDA 12 builds also run on CUDA 13 drivers. With
+# the `ctk` extra (pip CUDA libraries), CuPy before 14.2 can fail to find cuSOLVER.
+gpu = ["cupy-cuda12x[ctk]>=14.2; sys_platform != 'darwin'"]
 # PyTorch for GradientEngine (differentiable ptychography).
 torch = ["torch>=2.6"]
 
