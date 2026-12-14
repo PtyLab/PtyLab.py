@@ -386,7 +386,7 @@ Used only by the `OPR` engine. See the [OPR example](../examples/example_OPR.md)
     |-------|--------|
     | `"gram"` | Rank-$K$ truncation from the $J \times J$ Gram matrix $A^\dagger A$. Same subspace as the full SVD, faster and with much less memory. |
     | `"numpy"` | Full SVD. Exact, slowest. Reproduces results from before version 0.3.0. |
-    | `"randomized"` | Randomized SVD. |
+    | `"randomized"` | Randomized SVD, the fastest. A close approximation of the full SVD; uses a fixed seed, so runs are repeatable. |
 
 ??? param "`OPR_orthogonalize_modes` = `True`, `OPR_fast_orthogonalization` = `True`: orthogonal modes at every position"
     With several probe modes, `OPR_orthogonalize_modes` makes the incoherent modes orthogonal at each scan position before the low-rank step. `OPR_fast_orthogonalization` does this in one batched Gram-matrix operation. It gives the same mode powers and subspace; single mode vectors can differ only when two modes have almost equal power.
