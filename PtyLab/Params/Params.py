@@ -286,7 +286,7 @@ class Params(object):
         # saves some computational time
         #   "numpy"      - full SVD, exact, slowest and most memory hungry
         #   "gram"       - rank-k truncation via the (nFrames x nFrames) Gram
-        #                  matrix. Same subspace, ~1.8x faster on 4-5x less peak
+        #                  matrix. Same subspace, much faster on 4-5x less peak
         #                  memory. The memory saving is the point: it is what
         #                  keeps a large OPR run inside a 32 GB card.
         #   "randomized" - randomized SVD with a fixed seed (PtyLab.utils.fsvd.rsvd),

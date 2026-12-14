@@ -446,9 +446,9 @@ class OPR(BaseEngine):
             # (nModes, Np**2, chunk) -> (chunk, nModes, Np**2)
             P = xp.ascontiguousarray(xp.moveaxis(flat[:, :, start:stop], 2, 0))
             G = P @ P.conj().transpose(0, 2, 1)
-            # batched SVD of the tiny Hermitian Gram matrices; see gram_tsvd for
-            # why this is used in preference to eigh. Already ordered by
-            # descending mode power.
+            # batched SVD of the tiny Hermitian Gram matrices, already ordered by
+            # descending mode power. It takes well under a millisecond, so
+            # eigh would gain nothing.
             U, _w, _Vh = xp.linalg.svd(G)
             modes = U.conj().transpose(0, 2, 1) @ P
             flat[:, :, start:stop] = xp.moveaxis(modes, 0, 2)
@@ -601,18 +601,20 @@ class OPR(BaseEngine):
         n_dim = int(min(n_dim, A.shape[1]))
 
         G = (A.conj().T @ A).astype(xp.complex128)
-        # G is Hermitian positive semi-definite, so its SVD and its
-        # eigendecomposition coincide: the left singular vectors are the
-        # eigenvectors and the singular values are the eigenvalues, already in
-        # descending order. We use svd rather than eigh because eigh routes
-        # through cupyx.cusolver, which is not importable in every CuPy/CUDA
-        # installation (it needs libcusolver at a version cupy-cuda12x does not
-        # always ship), whereas svd works through cupy's own bindings.
-        V, w, _Vh = xp.linalg.svd(G)
-        w = w[:n_dim]
-        V = V[:, :n_dim]
+        # G is Hermitian positive semi-definite, so its eigenvectors are the right
+        # singular vectors of A and its eigenvalues are s^2.
+        try:
+            w, V = xp.linalg.eigh(G)  # ascending
+            w, V = w[::-1][:n_dim], V[:, ::-1][:, :n_dim]
+        except ImportError:
+            # CuPy 14.0 and 14.1 with the pip CUDA libraries: eigh cannot find
+            # libcusolver until another function, such as svd, has loaded it. So
+            # this runs at most once. The SVD of G gives the same factors, already
+            # in descending order, but is several times slower.
+            V, w, _Vh = xp.linalg.svd(G)
+            w, V = w[:n_dim], V[:, :n_dim]
 
-        s = xp.sqrt(xp.clip(w.real, 0.0, None))
+        s = xp.sqrt(xp.clip(w, 0.0, None))
         V = V.astype(A.dtype)
         # guard the division for numerically-zero singular values
         s_safe = xp.where(s > 0, s, 1.0)
