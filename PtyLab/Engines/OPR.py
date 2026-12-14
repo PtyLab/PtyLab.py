@@ -18,8 +18,6 @@ from PtyLab.Engines.BaseEngine import BaseEngine
 from PtyLab.ExperimentalData.ExperimentalData import ExperimentalData
 from PtyLab.Monitor.Monitor import Monitor
 from PtyLab.Params.Params import Params
-
-
 from PtyLab.Reconstruction.Reconstruction import Reconstruction
 from PtyLab.utils.fsvd import rsvd
 from PtyLab.utils.gpuUtils import asNumpyArray, getArrayModule, isGpuArray
@@ -134,20 +132,21 @@ class OPR(BaseEngine):
             "Ptychographic coherent diffractive imaging with orthogonal probe relaxation,"
             Opt. Express 24, 8360-8369 (2016).
             https://doi.org/10.1364/OE.24.008360
-    
+
     [^eschen2022]: W. Eschen, L. Loetgering, V. Schuster, R. Klas,
             A. Kirsche, L. Berthold, M. Steinert, T. Pertsch, H. Gross,
             M. Krause, J. Limpert, and J. Rothhardt,
             "Material-specific high-resolution table-top extreme ultraviolet microscopy,"
             Light Sci. Appl. 11, 117 (2022).
             https://doi.org/10.1038/s41377-022-00797-6
-    
+
     Implementation Notes:
             The current OPR implementation requires CuPy and GPU execution.
             Several probe-stack operations are implemented directly with CuPy
             rather than through the NumPy/CuPy abstraction used elsewhere in
             PtyLab. CPU-only execution is therefore not currently supported.
     """
+
     def __init__(
         self,
         reconstruction: Reconstruction,
@@ -447,9 +446,9 @@ class OPR(BaseEngine):
             # (nModes, Np**2, chunk) -> (chunk, nModes, Np**2)
             P = xp.ascontiguousarray(xp.moveaxis(flat[:, :, start:stop], 2, 0))
             G = P @ P.conj().transpose(0, 2, 1)
-            # batched SVD of the tiny Hermitian Gram matrices; see gram_tsvd for
-            # why this is used in preference to eigh. Already ordered by
-            # descending mode power.
+            # batched SVD of the tiny Hermitian Gram matrices, already ordered by
+            # descending mode power. It takes well under a millisecond, so
+            # eigh would gain nothing.
             U, _w, _Vh = xp.linalg.svd(G)
             modes = U.conj().transpose(0, 2, 1) @ P
             flat[:, :, start:stop] = xp.moveaxis(modes, 0, 2)
@@ -480,7 +479,7 @@ class OPR(BaseEngine):
         Returns:
             array-like:
                 Smoothed array with the same shape as the input.
-        
+
         Notes:
             This implementation currently operates on CuPy arrays and therefore
             requires GPU support.
@@ -539,7 +538,7 @@ class OPR(BaseEngine):
 
         This method delegates to `PtyLab.utils.fsvd.rsvd()` and returns a
         low-rank approximation of the input matrix using the requested subspace
-        dimension.
+        dimension. The random samples are seeded for reproducibility.
 
         Args:
             P (array-like):
@@ -602,18 +601,12 @@ class OPR(BaseEngine):
         n_dim = int(min(n_dim, A.shape[1]))
 
         G = (A.conj().T @ A).astype(xp.complex128)
-        # G is Hermitian positive semi-definite, so its SVD and its
-        # eigendecomposition coincide: the left singular vectors are the
-        # eigenvectors and the singular values are the eigenvalues, already in
-        # descending order. We use svd rather than eigh because eigh routes
-        # through cupyx.cusolver, which is not importable in every CuPy/CUDA
-        # installation (it needs libcusolver at a version cupy-cuda12x does not
-        # always ship), whereas svd works through cupy's own bindings.
-        V, w, _Vh = xp.linalg.svd(G)
-        w = w[:n_dim]
-        V = V[:, :n_dim]
+        # G is Hermitian positive semi-definite, so its eigenvectors are the right
+        # singular vectors of A and its eigenvalues are s^2.
+        w, V = xp.linalg.eigh(G)  # ascending
+        w, V = w[::-1][:n_dim], V[:, ::-1][:, :n_dim]
 
-        s = xp.sqrt(xp.clip(w.real, 0.0, None))
+        s = xp.sqrt(xp.clip(w, 0.0, None))
         V = V.astype(A.dtype)
         # guard the division for numerically-zero singular values
         s_safe = xp.where(s > 0, s, 1.0)

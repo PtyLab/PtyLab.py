@@ -120,3 +120,21 @@ def test_opr_gram_matches_legacy_on_gauge_invariant_quantities(regression_datase
         assert residual < 1e-3, (
             f"mode {mode} differs by more than a global phase: {residual:.2e}"
         )
+
+
+@pytest.mark.skipif(not HAS_GPU, reason="OPR is GPU-only")
+def test_opr_randomized_is_repeatable_and_matches_the_full_svd(regression_dataset):
+    """The randomized SVD used to draw from CuPy's unseeded global generator.
+
+    Two runs then ended in different reconstructions, and without power iterations
+    both were well off the full SVD. The probe is compared by amplitude, see above.
+    """
+    first = _run(regression_dataset, "randomized", True)
+    second = _run(regression_dataset, "randomized", True)
+    for name in first:
+        np.testing.assert_array_equal(first[name], second[name], err_msg=name)
+
+    full = _run(regression_dataset, "numpy", True)
+    assert relative_error(first["object"], full["object"]) < 1e-3
+    assert relative_error(first["error"], full["error"]) < 1e-3
+    assert relative_error(np.abs(first["probe"]), np.abs(full["probe"])) < 1e-3

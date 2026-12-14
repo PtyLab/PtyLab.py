@@ -286,10 +286,11 @@ class Params(object):
         # saves some computational time
         #   "numpy"      - full SVD, exact, slowest and most memory hungry
         #   "gram"       - rank-k truncation via the (nFrames x nFrames) Gram
-        #                  matrix. Same subspace, ~1.8x faster on 4-5x less peak
+        #                  matrix. Same subspace, much faster on 4-5x less peak
         #                  memory. The memory saving is the point: it is what
         #                  keeps a large OPR run inside a 32 GB card.
-        #   "randomized" - randomized SVD (PtyLab.utils.fsvd.rsvd)
+        #   "randomized" - randomized SVD with a fixed seed (PtyLab.utils.fsvd.rsvd),
+        #                  fastest; agrees with "numpy" to a small error
         # Set to "numpy" to reproduce pre-0.3.0 output exactly.
         self.OPR_tsvd_type = "gram"  # numpy, gram or randomized
         # Switch to orthogonolize all incoherent probe modes

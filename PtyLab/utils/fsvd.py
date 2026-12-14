@@ -8,19 +8,26 @@ approximate matrix decompositions"
 ============================================================================="""
 
 import numpy as np
-from PtyLab.utils.gpuUtils import getArrayModule, isGpuArray
+from PtyLab.utils.gpuUtils import getArrayModule
 
 # ------------------------------------------------------------------------------
 
-def rsvd(A, rank, n_oversamples=None, n_subspace_iters=None,
-         return_range=False):
+def rsvd(A, rank, n_oversamples=None, n_subspace_iters=2,
+         return_range=False, seed=0):
     """Randomized SVD (p. 227 of Halko et al).
+
+    Repeatable: the random samples come from `seed`, not from the global NumPy or
+    CuPy random state, so equal inputs give equal results.
 
     :param A:                (m x n) matrix.
     :param rank:             Desired rank approximation.
     :param n_oversamples:    Oversampling parameter for Gaussian random samples.
-    :param n_subspace_iters: Number of power iterations.
+    :param n_subspace_iters: Number of power iterations. Each one damps the part of
+                             A outside the leading `rank` components further. With 0
+                             the slowly decaying tail of noisy data leaks into the
+                             result.
     :param return_range:     If `True`, return basis for approximate range of A.
+    :param seed:             Seed of the Gaussian random samples.
     :return:                 U, S, and Vt as in truncated SVD.
     """
     xp = getArrayModule(A)
@@ -31,7 +38,7 @@ def rsvd(A, rank, n_oversamples=None, n_subspace_iters=None,
         n_samples = rank + n_oversamples
 
     # Stage A.
-    Q = find_range(A, n_samples, n_subspace_iters)
+    Q = find_range(A, n_samples, n_subspace_iters, seed)
 
     # Stage B.
     B = Q.T.conj() @ A
@@ -48,7 +55,7 @@ def rsvd(A, rank, n_oversamples=None, n_subspace_iters=None,
 
 # ------------------------------------------------------------------------------
 
-def find_range(A, n_samples, n_subspace_iters=None):
+def find_range(A, n_samples, n_subspace_iters=None, seed=0):
     """Algorithm 4.1: Randomized range finder (p. 240 of Halko et al).
 
     Given a matrix A and a number of samples, computes an orthonormal matrix
@@ -57,15 +64,16 @@ def find_range(A, n_samples, n_subspace_iters=None):
     :param A:                (m x n) matrix.
     :param n_samples:        Number of Gaussian random samples.
     :param n_subspace_iters: Number of subspace iterations.
+    :param seed:             Seed of the Gaussian random samples.
     :return:                 Orthonormal basis for approximate range of A.
     """
     xp = getArrayModule(A)
     m, n = A.shape
-    O = 1j*xp.random.normal(0,1.0, size=(n, n_samples))
-    O +=xp.random.normal(0,1.0, size=(n, n_samples))
-    O = O.astype(xp.complex64)
-    #O = xp.random.randn(n, n_samples) + 1j * xp.random.randn(n, n_samples)
-    Y = A @ O
+    # Drawn with NumPy also for a GPU matrix: O is small, and CPU and GPU then use the
+    # same samples.
+    rng = np.random.default_rng(seed)
+    O = rng.normal(size=(n, n_samples)) + 1j * rng.normal(size=(n, n_samples))
+    Y = A @ xp.asarray(O.astype(np.complex64))
 
     if n_subspace_iters:
         return subspace_iter(A, Y, n_subspace_iters)
