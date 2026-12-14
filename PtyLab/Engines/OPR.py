@@ -603,16 +603,8 @@ class OPR(BaseEngine):
         G = (A.conj().T @ A).astype(xp.complex128)
         # G is Hermitian positive semi-definite, so its eigenvectors are the right
         # singular vectors of A and its eigenvalues are s^2.
-        try:
-            w, V = xp.linalg.eigh(G)  # ascending
-            w, V = w[::-1][:n_dim], V[:, ::-1][:, :n_dim]
-        except ImportError:
-            # CuPy 14.0 and 14.1 with the pip CUDA libraries: eigh cannot find
-            # libcusolver until another function, such as svd, has loaded it. So
-            # this runs at most once. The SVD of G gives the same factors, already
-            # in descending order, but is several times slower.
-            V, w, _Vh = xp.linalg.svd(G)
-            w, V = w[:n_dim], V[:, :n_dim]
+        w, V = xp.linalg.eigh(G)  # ascending
+        w, V = w[::-1][:n_dim], V[:, ::-1][:, :n_dim]
 
         s = xp.sqrt(xp.clip(w, 0.0, None))
         V = V.astype(A.dtype)

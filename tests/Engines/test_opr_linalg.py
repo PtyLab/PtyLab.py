@@ -88,40 +88,6 @@ def test_gram_tsvd_handles_rank_deficient_input():
     assert err < 1e-4
 
 
-@pytest.mark.parametrize(
-    "gpu",
-    [
-        False,
-        pytest.param(
-            True, marks=pytest.mark.skipif(not HAS_GPU, reason="no CUDA GPU available")
-        ),
-    ],
-)
-def test_gram_tsvd_falls_back_to_svd_when_eigh_cannot_be_imported(gpu, monkeypatch):
-    """CuPy's eigh imports cupyx.cusolver, which fails in some installations."""
-    xp = cp if gpu else np
-    assert xp is not None  # the GPU case is skipped without CuPy
-    A = xp.asarray(_low_rank(2048, 40, rank=4))
-
-    def truncation():
-        U, s, Vh = OPR.gram_tsvd(A, 4)
-        return U @ (s[:, None] * Vh), s
-
-    expected, s_expected = truncation()
-    calls = []
-
-    def broken_eigh(G):
-        calls.append(G.shape)
-        raise ImportError("libcusolver.so.11: cannot open shared object file")
-
-    monkeypatch.setattr(xp.linalg, "eigh", broken_eigh)
-    got, s = truncation()
-
-    assert calls == [(40, 40)]
-    xp.testing.assert_allclose(s, s_expected, rtol=1e-5)
-    assert xp.linalg.norm(got - expected) / xp.linalg.norm(expected) < 1e-5
-
-
 @pytest.mark.skipif(not HAS_GPU, reason="no CUDA GPU available")
 def test_gram_tsvd_gpu_matches_cpu():
     A = _low_rank(2048, 40, rank=4)
