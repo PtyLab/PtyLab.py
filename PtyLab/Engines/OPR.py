@@ -18,8 +18,6 @@ from PtyLab.Engines.BaseEngine import BaseEngine
 from PtyLab.ExperimentalData.ExperimentalData import ExperimentalData
 from PtyLab.Monitor.Monitor import Monitor
 from PtyLab.Params.Params import Params
-
-
 from PtyLab.Reconstruction.Reconstruction import Reconstruction
 from PtyLab.utils.fsvd import rsvd
 from PtyLab.utils.gpuUtils import asNumpyArray, getArrayModule, isGpuArray
@@ -134,20 +132,21 @@ class OPR(BaseEngine):
             "Ptychographic coherent diffractive imaging with orthogonal probe relaxation,"
             Opt. Express 24, 8360-8369 (2016).
             https://doi.org/10.1364/OE.24.008360
-    
+
     [^eschen2022]: W. Eschen, L. Loetgering, V. Schuster, R. Klas,
             A. Kirsche, L. Berthold, M. Steinert, T. Pertsch, H. Gross,
             M. Krause, J. Limpert, and J. Rothhardt,
             "Material-specific high-resolution table-top extreme ultraviolet microscopy,"
             Light Sci. Appl. 11, 117 (2022).
             https://doi.org/10.1038/s41377-022-00797-6
-    
+
     Implementation Notes:
             The current OPR implementation requires CuPy and GPU execution.
             Several probe-stack operations are implemented directly with CuPy
             rather than through the NumPy/CuPy abstraction used elsewhere in
             PtyLab. CPU-only execution is therefore not currently supported.
     """
+
     def __init__(
         self,
         reconstruction: Reconstruction,
@@ -480,7 +479,7 @@ class OPR(BaseEngine):
         Returns:
             array-like:
                 Smoothed array with the same shape as the input.
-        
+
         Notes:
             This implementation currently operates on CuPy arrays and therefore
             requires GPU support.
@@ -539,7 +538,7 @@ class OPR(BaseEngine):
 
         This method delegates to `PtyLab.utils.fsvd.rsvd()` and returns a
         low-rank approximation of the input matrix using the requested subspace
-        dimension.
+        dimension. The random samples are seeded for reproducibility.
 
         Args:
             P (array-like):
