@@ -27,33 +27,6 @@ from PtyLab.Reconstruction.Reconstruction import Reconstruction
 from PtyLab.utils.gpuUtils import asNumpyArray
 
 
-# Engine settings and their defaults. They used to live in `Params`; a value an
-# old script still sets there is copied onto the engine at creation.
-PURITY_DEFAULTS = {
-    "purityCalibrationTarget": "z",
-    "purityAdaptive": True,
-    "purityMaxEvaluations": 50,
-    "puritySeed": 0,
-    # fixed grid
-    "purityZScanRange": 100e-6,
-    "purityZScanPoints": 11,
-    "purityWavelengthScanRange": 1e-9,
-    "purityWavelengthScanPoints": 11,
-    # adaptive search, z
-    "purityZInitialStep": 200e-6,
-    "purityZStepGrowth": 1.5,
-    "purityZStepShrink": 0.5,
-    "purityZMinStep": 20e-6,
-    "purityZPurityTolerance": 1e-5,
-    # adaptive search, wavelength
-    "purityWavelengthInitialStep": 0.1e-9,
-    "purityWavelengthStepGrowth": 1.5,
-    "purityWavelengthStepShrink": 0.5,
-    "purityWavelengthMinStep": 0.01e-9,
-    "purityWavelengthPurityTolerance": 1e-5,
-}
-
-
 def _resolutionInterval(values, purities):
     """Interval the purity maximum is known to within, from the evaluated points.
 
@@ -290,26 +263,6 @@ class purityPIE(mPIE):
             candidate calibration value.
     """
 
-    # scan settings, set by initializePurityParams from PURITY_DEFAULTS
-    purityCalibrationTarget: str
-    purityAdaptive: bool
-    purityMaxEvaluations: int
-    puritySeed: int | None
-    purityZScanRange: float
-    purityZScanPoints: int
-    purityWavelengthScanRange: float
-    purityWavelengthScanPoints: int
-    purityZInitialStep: float
-    purityZStepGrowth: float
-    purityZStepShrink: float
-    purityZMinStep: float
-    purityZPurityTolerance: float
-    purityWavelengthInitialStep: float
-    purityWavelengthStepGrowth: float
-    purityWavelengthStepShrink: float
-    purityWavelengthMinStep: float
-    purityWavelengthPurityTolerance: float
-
     def __init__(
         self,
         reconstruction: Reconstruction,
@@ -346,8 +299,7 @@ class purityPIE(mPIE):
         r"""
         Set the purity calibration settings to their defaults.
 
-        A value still set on `params` (the old place) is copied over, and
-        `params` warns about it. Set them on the engine instead:
+        Change them on the engine, for example
         `engine.purityCalibrationTarget = "wavelength"`.
 
         | Setting | Default | Meaning |
@@ -379,10 +331,30 @@ class purityPIE(mPIE):
         | `purityZMinStep` | `purityWavelengthMinStep` | `20e-6` / `0.01e-9` | smallest $\Delta$ |
         | `purityZPurityTolerance` | `purityWavelengthPurityTolerance` | `1e-5` | smallest useful gain in $\mu$ |
         """
-        # vars() reads what the user set on params without a second warning
-        stored = vars(self.params)
-        for name, default in PURITY_DEFAULTS.items():
-            setattr(self, name, stored.get("_" + name, default))
+        self.purityCalibrationTarget = "z"
+        self.purityAdaptive = True
+        self.purityMaxEvaluations = 50
+        self.puritySeed: int | None = 0
+
+        # fixed grid
+        self.purityZScanRange = 100e-6
+        self.purityZScanPoints = 11
+        self.purityWavelengthScanRange = 1e-9
+        self.purityWavelengthScanPoints = 11
+
+        # adaptive search, z
+        self.purityZInitialStep = 200e-6
+        self.purityZStepGrowth = 1.5
+        self.purityZStepShrink = 0.5
+        self.purityZMinStep = 20e-6
+        self.purityZPurityTolerance = 1e-5
+
+        # adaptive search, wavelength
+        self.purityWavelengthInitialStep = 0.1e-9
+        self.purityWavelengthStepGrowth = 1.5
+        self.purityWavelengthStepShrink = 0.5
+        self.purityWavelengthMinStep = 0.01e-9
+        self.purityWavelengthPurityTolerance = 1e-5
 
     def reconstruct(
         self,

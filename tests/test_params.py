@@ -2,8 +2,7 @@ import warnings
 
 import pytest
 
-import PtyLab
-from PtyLab import Engines, Params
+from PtyLab import Params
 
 DEPRECATED = ["OPRP", "SHG_probe", "adaptiveMomentumAcceleration", "TV_autofocus_aleph"]
 
@@ -24,29 +23,6 @@ def test_deprecated_settings_warn_but_still_work(name):
         assert getattr(params, name) is True
 
 
-@pytest.mark.parametrize("name", ["purityZScanPlot", "purityWavelengthScanPlot"])
-def test_unused_purity_plot_switches_are_deprecated(name):
-    with pytest.warns(DeprecationWarning, match="no effect"):
-        setattr(Params(), name, False)
-
-
-def test_purity_settings_moved_to_engine():
-    from PtyLab.Engines.purityPIE import PURITY_DEFAULTS
-
-    experimentalData, reconstruction, params, monitor, _ = PtyLab.easyInitialize(
-        "example:simulation_cpm", operationMode="CPM", dummyMonitor=True
-    )
-    params.gpuSwitch = False
-    # old scripts set them on params: they warn, and the engine picks them up
-    with pytest.warns(DeprecationWarning, match="engine.purityZScanRange"):
-        params.purityZScanRange = 5e-6
-    with pytest.warns(DeprecationWarning, match="0.5.0"):
-        assert params.purityZScanRange == 5e-6
-    with pytest.warns(DeprecationWarning):
-        assert params.purityAdaptive == PURITY_DEFAULTS["purityAdaptive"]
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        engine = Engines.purityPIE(reconstruction, experimentalData, params, monitor)
-    assert engine.purityZScanRange == 5e-6
-    assert engine.purityAdaptive is True
+def test_purity_settings_on_params_raise():
+    with pytest.raises(AttributeError, match="purityZScanRange.*purityPIE engine"):
+        Params().purityZScanRange = 5e-6
