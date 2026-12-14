@@ -273,6 +273,14 @@ class Params(object):
         # If set True only slowly changing probes are allowed
         self.OPR_neighbor_constraint = False
 
+    def __setattr__(self, name, value):
+        # Otherwise old scripts would set a new attribute that no engine reads.
+        if name.startswith("purity"):
+            raise AttributeError(
+                f"Set `{name}` on the purityPIE engine, not on params."
+            )
+        super().__setattr__(name, value)
+
     @property
     def propagator(self):
         """Alias for propagatorType."""

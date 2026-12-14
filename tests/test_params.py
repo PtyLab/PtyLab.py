@@ -21,3 +21,8 @@ def test_deprecated_settings_warn_but_still_work(name):
         setattr(params, name, True)
     with pytest.warns(DeprecationWarning):
         assert getattr(params, name) is True
+
+
+def test_purity_settings_on_params_raise():
+    with pytest.raises(AttributeError, match="purityZScanRange.*purityPIE engine"):
+        Params().purityZScanRange = 5e-6
