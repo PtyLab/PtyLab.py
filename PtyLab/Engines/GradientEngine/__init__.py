@@ -32,10 +32,19 @@ if TYPE_CHECKING:
     from .models import OPRProbe, PtychographyModel, SharedProbe, probe_scale
     from .phases import Phase, blind_recipe
     from .propagation import KernelPropagator
-    from .regularizers import object_smoothness, object_tv
+    from .regularizers import (
+        L1,
+        TV,
+        Regularizer,
+        Smoothness,
+        object_smoothness,
+        object_tv,
+    )
 
 # Public names. A written-out list, so linters see the imports above as used.
 __all__ = [
+    "L1",
+    "TV",
     "AbsorbingObject",
     "AbsorbingProbeBoundary",
     "Constraint",
@@ -50,7 +59,9 @@ __all__ = [
     "ProbeCentering",
     "ProbeModeOrthogonalization",
     "PtychographyModel",
+    "Regularizer",
     "SharedProbe",
+    "Smoothness",
     "amplitude_loss",
     "blind_recipe",
     "intensity_loss",
