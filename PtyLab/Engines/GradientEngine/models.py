@@ -8,6 +8,10 @@ from typing import Any
 import numpy as np
 import torch
 
+# Public parameter names -> model parameter names. The probe parameter is
+# scale-free (probe.field = P / s); users select it as "probe".
+_PARAMETER_NAMES = {"probe": "probe.field"}
+
 
 class SharedProbe(torch.nn.Module):
     r"""

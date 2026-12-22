@@ -371,30 +371,31 @@ def test_object_tv_value_and_flat_gradient():
     dx = obj[:, :-1, 1:] - obj[:, :-1, :-1]
     expected = 2.0 * np.sqrt(abs(dy) ** 2 + abs(dx) ** 2 + 1e-3).mean()
     model = SimpleNamespace(object=torch.as_tensor(obj))
-    value = object_tv(model, weight=2.0, epsilon=1e-3)
+    with pytest.warns(DeprecationWarning, match="object_tv"):
+        value = object_tv(model, weight=2.0, epsilon=1e-3)
     assert value.item() == pytest.approx(expected)
 
     # A flat object has zero differences; epsilon keeps the gradient finite.
     flat = torch.ones(1, 1, 1, 1, 8, 8, dtype=torch.complex64, requires_grad=True)
-    object_tv(SimpleNamespace(object=flat)).backward()
+    with pytest.warns(DeprecationWarning, match="object_tv"):
+        object_tv(SimpleNamespace(object=flat)).backward()
     assert torch.isfinite(torch.view_as_real(flat.grad)).all()
 
 
 def test_component_regularizer_matches_subclass_hook(engine):
     from copy import deepcopy
-    from functools import partial
 
-    from PtyLab.Engines.GradientEngine.regularizers import object_smoothness
+    from PtyLab.Engines.GradientEngine import Smoothness
 
     class RegularizedEngine(GradientEngine):
         def regularizationLoss(self):
-            return object_smoothness(self.model, weight=0.02)
+            return Smoothness(weight=0.02)(self.model)
 
     initial = deepcopy(engine.reconstruction)
     reference = RegularizedEngine(
         initial, engine.experimentalData, initial.params, DummyMonitor()
     )
-    engine.regularizers = [partial(object_smoothness, weight=0.02)]
+    engine.regularizers = [Smoothness(weight=0.02)]
     engine.numIterations = reference.numIterations = 4
     # CUDA scatter-adds in the patch-gather backward are not bitwise
     # reproducible; CPU keeps this equivalence check exact.
@@ -682,8 +683,8 @@ def test_losses_and_regularizers_are_exported_from_the_package():
     for name in ("amplitude_loss", "intensity_loss", "poisson_loss"):
         assert getattr(package, name) is getattr(losses, name)
     assert package.mixed_poisson_gaussian_loss is losses.mixed_poisson_gaussian_loss
-    assert package.object_tv is regularizers.object_tv
-    assert package.object_smoothness is regularizers.object_smoothness
+    for name in ("L1", "TV", "Regularizer", "Smoothness", "object_tv"):
+        assert getattr(package, name) is getattr(regularizers, name)
 
 
 @pytest.mark.parametrize("estimated_name", ["object", "probe"])
@@ -798,14 +799,12 @@ def test_update_per_batch_with_one_batch_matches_full_scan_step(engine):
 
 @pytest.mark.parametrize("batch_size, steps", [(1, 4), (3, 2), (4, 1)])
 def test_update_per_batch_steps_once_per_batch(engine, batch_size, steps):
-    from functools import partial
-
-    from PtyLab.Engines.GradientEngine.regularizers import object_smoothness
+    from PtyLab.Engines.GradientEngine import Smoothness
 
     engine.device = "cpu"
     engine.batchSize = batch_size
     engine.updatePerBatch = True
-    engine.regularizers = [partial(object_smoothness, weight=0.02)]
+    engine.regularizers = [Smoothness(weight=0.02)]
     after_step = []
     engine.afterStep = after_step.append
     engine.prepareReconstruction()

@@ -30,16 +30,19 @@ from .batching import (
     split_indices,
 )
 from .losses import amplitude_loss
-from .models import OPRProbe, PtychographyModel, SharedProbe, probe_scale
+from .models import (
+    _PARAMETER_NAMES,
+    OPRProbe,
+    PtychographyModel,
+    SharedProbe,
+    probe_scale,
+)
 from .phases import _SETTINGS, Phase
 from .propagation import KernelPropagator
+from .regularizers import Regularizer, _has_prox
 
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
-
-# Public parameter names -> model parameter names. The probe parameter is
-# scale-free (probe.field = P / s); users select it as "probe".
-_PARAMETER_NAMES = {"probe": "probe.field"}
 
 
 def _is_number(value, kind=Real):
@@ -146,15 +149,20 @@ class GradientEngine(BaseEngine):
             `functools.partial`. Initialized to `amplitude_loss`.
 
         regularizers (list):
-            Penalties called with the model, added once per full scan.
-            Initialized to an empty list.
+            Penalties on the model, added once per full scan: `TV`, `L1`,
+            `Smoothness`, your own `Regularizer`, or a smooth function of the
+            model. Those with a `prox` are applied by a proximal step after the
+            optimizer step, at most one per parameter; the gradient of the
+            others is added to that of the loss. All work with every
+            `optimizerType`. Initialized to an empty list.
 
         optimizerType (str):
             `"adam"`, or `"preconditioned"` for PIE-style gradient descent:
             each gradient is divided by the regularized curvature map from
             `model.gradient_preconditioners` before a plain step. Its learning
-            rates are dimensionless; about 0.3 suits the amplitude loss.
-            Initialized to `"adam"`.
+            rates are dimensionless and limited by the loss: with object and
+            probe estimated, below 0.5 for the amplitude loss and below 0.25
+            for the Poisson losses. Initialized to `"adam"`.
 
         preconditionerAlpha (float):
             Regularization $\alpha$ of the preconditioner, see
@@ -392,6 +400,17 @@ class GradientEngine(BaseEngine):
             raise ValueError("numIterations must be positive.")
         if self.optimizerType not in ("adam", "preconditioned"):
             raise ValueError('optimizerType must be "adam" or "preconditioned".')
+        owners = {}
+        for penalty in self._nonsmooth():
+            name = _PARAMETER_NAMES.get(penalty.parameter, penalty.parameter)
+            if name in owners:
+                raise ValueError(
+                    f"{owners[name]} and {type(penalty).__name__} both act on "
+                    f"{penalty.parameter!r}. The proximal step of a sum is not one "
+                    "step after the other: use one Regularizer whose prox "
+                    "handles their sum."
+                )
+            owners[name] = type(penalty).__name__
         if isinstance(self.constraints, (str, bytes)) or not all(
             callable(constraint) for constraint in self.constraints
         ):
@@ -695,6 +714,11 @@ class GradientEngine(BaseEngine):
             indices (torch.Tensor):
                 Frame indices of the step.
 
+        Returns:
+            dict:
+                The divisor of every stepped parameter, by its name in the
+                model. The step size of a pixel is its learning rate over it.
+
         Raises:
             KeyError:
                 If the model has no curvature map for a selected parameter.
@@ -705,6 +729,7 @@ class GradientEngine(BaseEngine):
                 total = curvature.get(name)
                 curvature[name] = values if total is None else total + values
         alpha = self.preconditionerAlpha
+        divisors = {}
         for group in self.optimizer.param_groups:
             (parameter,) = group["params"]
             if parameter.grad is None:
@@ -716,7 +741,111 @@ class GradientEngine(BaseEngine):
                 )
             values = curvature[group["name"]]
             denominator = (1 - alpha) * values + alpha * values.max()
-            parameter.grad.div_(denominator / self.totalPower)
+            divisors[group["name"]] = denominator / self.totalPower
+            parameter.grad.div_(divisors[group["name"]])
+        return divisors
+
+    def _nonsmooth(self):
+        """Return the regularizers that are applied by a proximal step."""
+        return [p for p in self.regularizers if _has_prox(p)]
+
+    def _prepare_regularizers(self):
+        """Check the parameters of the regularizers and call every `prepare`."""
+        available = dict(self.model.named_parameters(remove_duplicate=False))
+        for penalty in self.regularizers:
+            if not isinstance(penalty, Regularizer):
+                continue  # a plain function chooses its tensor itself
+            name = penalty.parameter
+            if _PARAMETER_NAMES.get(name, name) not in available:
+                raise KeyError(
+                    f"{type(penalty).__name__} acts on the unknown parameter {name!r}. "
+                    f"Available: {', '.join(available)}."
+                )
+        with torch.no_grad():
+            for penalty in self.regularizers:
+                # Optional: plain functions and functools.partial do not have it.
+                if hasattr(penalty, "prepare"):
+                    penalty.prepare(self)
+
+    def stepSize(self, group, divisors, share=1.0):
+        r"""
+        Return the step size $t$ of the optimizer step just taken.
+
+        A step moves the parameter by $-t\,g$, with the gradient $g$ or, for
+        Adam, its running mean $\hat m$:
+
+        $$
+        t = \frac{\eta}{h} \;\text{(preconditioned)}, \qquad
+        t = \frac{\eta}{\sqrt{\hat v} + \epsilon} \;\text{(Adam)},
+        $$
+
+        with the learning rate $\eta$, the divisor $h$ of
+        `preconditionGradients` and Adam's bias-corrected second moment
+        $\hat v$. A new `optimizerType` needs one more case here to work with
+        every `Regularizer.prox`.
+
+        Args:
+            group (dict):
+                Group of the parameter in `optimizer.param_groups`.
+
+            divisors (dict):
+                Divisors returned by `preconditionGradients`; empty with Adam.
+
+            share (float, optional):
+                Factor on the result, see `proximalStep`. Defaults to 1.0.
+
+        Returns:
+            torch.Tensor:
+                One step per element, with the shape of the parameter. For a
+                complex parameter Adam has one for the real and one for the
+                imaginary part: shape `(*parameter.shape, 2)`.
+        """
+        if self.optimizerType == "preconditioned":
+            return share * group["lr"] / divisors[group["name"]]
+        (parameter,) = group["params"]
+        state = self.optimizer.state[parameter]
+        moment = state["exp_avg_sq"]
+        if moment.is_complex():
+            moment = torch.view_as_real(moment)  # v of Re and Im, not a complex number
+        _, beta2 = group["betas"]
+        rms = (moment / (1 - beta2 ** float(state["step"]))).sqrt()
+        return share * group["lr"] / (rms + group["eps"])
+
+    def proximalStep(self, divisors, share=1.0):
+        r"""
+        Apply the regularizers $R$ that have a `prox` after an optimizer step.
+
+        $$
+        x \leftarrow \arg\min_u\; R(u) + \sum_{\mathbf{r}} \frac{|u_{\mathbf{r}} - x_{\mathbf{r}}|^2}{2\,t_{\mathbf{r}}},
+        $$
+
+        for the parameter $x$ of each regularizer, with the step size $t$ from
+        `stepSize`. With the same $t$ in both steps, the iteration stops only
+        where the loss plus $R$ is stationary. Where Adam's $t$ differs between
+        real and imaginary part, `Regularizer.proxParts` is used instead of
+        `prox`. Nothing is done for a parameter that is not stepped.
+
+        Args:
+            divisors (dict):
+                Divisors returned by `preconditionGradients`; empty with Adam.
+
+            share (float, optional):
+                Fraction of the scan in this step, which scales $R$ as it does
+                the smooth penalties. Defaults to 1.0.
+        """
+        groups = {group["name"]: group for group in self.optimizer.param_groups}
+        for penalty in self._nonsmooth():
+            group = groups.get(
+                _PARAMETER_NAMES.get(penalty.parameter, penalty.parameter)
+            )
+            if group is None or group["params"][0].grad is None:
+                continue  # fixed, or not part of the loss
+            (parameter,) = group["params"]
+            value = parameter.detach()
+            # share R + |u - x|^2 / (2t) has the minimizer of R + |u - x|^2 / (2 share t).
+            step = self.stepSize(group, divisors, share)
+            prox = penalty.prox if step.shape == value.shape else penalty.proxParts
+            parameter.copy_(prox(value, step))
 
     def _validate_data(self):
         r"""
@@ -826,6 +955,7 @@ class GradientEngine(BaseEngine):
         self._set_probe_scale(self.totalPower.item() / len(self.measuredIntensities))
         self._import_background()
         self._readoutSigma = self._readout_sigma_tensor()
+        self._prepare_regularizers()
         self.optimizer = self.createOptimizer()
         # reconstruction.error keeps growing over runs, as in the classic engines:
         # the monitor counts iterations as len(error), so a reset would restart them.
@@ -988,15 +1118,18 @@ class GradientEngine(BaseEngine):
 
     def regularizationLoss(self):
         """
-        Return the sum of the regularization penalties of the current model.
+        Return the sum of the penalties whose gradient is added to that of the loss.
+
+        Those with a `prox` are applied by `proximalStep` instead.
 
         Returns:
             torch.Tensor or None:
-                Sum of the `regularizers`, or None if there are none.
+                Sum of the smooth `regularizers`, or None if there are none.
         """
-        if not self.regularizers:
+        smooth = [p for p in self.regularizers if not _has_prox(p)]
+        if not smooth:
             return None
-        return sum(penalty(self.model) for penalty in self.regularizers)
+        return sum(penalty(self.model) for penalty in smooth)
 
     def afterStep(self, iteration):
         """
@@ -1015,7 +1148,8 @@ class GradientEngine(BaseEngine):
 
         With `updatePerBatch` every batch takes its own step, and each step
         carries the regularization penalty weighted by its share of the frames.
-        Constraints and `afterStep` run after every step.
+        `proximalStep` follows every step if a regularizer has a `prox`.
+        Constraints and `afterStep` run last.
 
         Args:
             iteration (int):
@@ -1047,17 +1181,26 @@ class GradientEngine(BaseEngine):
                 del loss, predicted, measured
 
             step_indices = torch.cat(step)
+            share = len(step_indices) / len(indices)
             penalty = self.regularizationLoss()
             if penalty is not None:
-                if len(step_indices) != len(indices):
-                    penalty = penalty * (len(step_indices) / len(indices))
-                penalty.backward()
+                if share != 1:
+                    penalty = penalty * share
+                if penalty.requires_grad:  # not if it acts on a fixed parameter only
+                    penalty.backward()
                 total_loss += penalty.detach()
+            with torch.no_grad():
+                # Reported at the same estimate as the data loss, before the step.
+                for nonsmooth in self._nonsmooth():
+                    total_loss += share * nonsmooth(self.model)
 
+            divisors = {}
             if self.optimizerType == "preconditioned":
-                self.preconditionGradients(step_indices)
+                divisors = self.preconditionGradients(step_indices)
             self.optimizer.step()
             with torch.no_grad():
+                self.proximalStep(divisors, share)
+                del divisors  # object-sized maps, not needed in the next forward pass
                 background = getattr(self.model, "background", None)
                 if background is not None and background.requires_grad:
                     background.clamp_(min=0)
@@ -1138,6 +1281,11 @@ class GradientEngine(BaseEngine):
             TypeError:
                 If `phases` is empty or contains anything but `Phase` records.
 
+            FloatingPointError:
+                If the run diverges: the loss or the estimates are not finite
+                any more. `Reconstruction` keeps its last export; restore a
+                start and call `reset()` before the next run.
+
         Examples:
             ```python
             from PtyLab.Engines.GradientEngine import Phase, blind_recipe
@@ -1178,14 +1326,40 @@ class GradientEngine(BaseEngine):
                 "run (e.g. addProbeModes); create a new GradientEngine."
             )
 
+    def _estimates_finite(self):
+        """Return whether the power of every model parameter is a finite number."""
+        # The power, not the values: it overflows first, and constraints use it.
+        return all(
+            torch.isfinite(parameter.detach().abs().square().sum())
+            for parameter in self.model.parameters()
+        )
+
+    def _divergence_error(self, iteration):
+        """Return the error for a loss or an estimate that is not finite any more."""
+        public = {name: key for key, name in _PARAMETER_NAMES.items()}
+        rates = ", ".join(
+            f"{public.get(group['name'], group['name'])!r}: {group['lr']:g}"
+            for group in self.optimizer.param_groups
+        )
+        return FloatingPointError(
+            f"The reconstruction diverged in iteration {iteration + 1} of "
+            f"{self.numIterations}: the loss or the estimates are not finite any more. "
+            f"optimizerType is {self.optimizerType!r} with the learning rates {{{rates}}}; "
+            "try lower ones. Before the next run, set a new start in "
+            "reconstruction.object and reconstruction.probe and call engine.reset()."
+        )
+
     def _run_iterations(self):
         """Run `numIterations` with the current settings and a fresh optimizer."""
         self._check_retained_shapes()
+        iteration = None  # stays None until the first iteration starts
         try:
             self.prepareReconstruction()
             with trange(self.numIterations, desc=type(self).__name__) as self.pbar:
                 for iteration in self.pbar:
                     loss = self.runIteration(iteration)
+                    if not np.isfinite(loss):
+                        raise self._divergence_error(iteration)
                     self.reconstruction.error.append(loss)
                     # The monitor draws every figureUpdateFrequency iterations
                     # and at the last one; only then is an OPR probe exported.
@@ -1194,8 +1368,20 @@ class GradientEngine(BaseEngine):
                     self._sync_reconstruction(probe=draws)
                     self.showReconstruction(iteration, force=last)
                     self.pbar.set_postfix(loss=loss)
+        except Exception as error:
+            # NaN estimates also make constraints and the OPR export fail, often
+            # before the loss shows them. Looking here, after a failure, costs a
+            # normal iteration nothing.
+            if (
+                iteration is None
+                or isinstance(error, FloatingPointError)
+                or self._estimates_finite()
+            ):
+                raise
+            raise self._divergence_error(iteration) from error
         finally:
-            if self.model is not None:
+            # A diverged model is not exported; an OPR stack of NaN could not be.
+            if self.model is not None and self._estimates_finite():
                 self._sync_reconstruction(stack=True)
 
     def _run_phases(self, phases):
