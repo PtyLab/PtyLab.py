@@ -274,14 +274,14 @@ params.orthogonalizationSwitch = True
     Adds a total variation (TV) step to the engine's own object update, which favours piecewise flat objects and suppresses noise:
 
     $$
-    O_j' = U_{\mathrm{engine}}(O_j, \Delta\psi_j) + \lambda\,\beta_O\, \nabla\!\cdot\!\left(\frac{\nabla O_j}{\sqrt{|\nabla O_j|^2 + \epsilon}}\right).
+    O_j' = U_{\mathrm{engine}}(O_j, \Delta\psi_j) + w\,\beta_O\, \nabla\!\cdot\!\left(\frac{\nabla O_j}{\sqrt{|\nabla O_j|^2 + \epsilon}}\right).
     $$
 
-    $U_{\mathrm{engine}}$ is the usual ePIE or mPIE update, $\beta_O$ is `engine.betaObject`, $\epsilon = 10^{-2}$ and $\lambda$ is the step size below.
+    $U_{\mathrm{engine}}$ is the usual ePIE or mPIE update, $\beta_O$ is `engine.betaObject`, $\epsilon = 10^{-2}$ and $w$ is the step size below.
 
     | Setting | Default | Meaning |
     |---------|---------|---------|
-    | `objectTVregStepSize` | `1e-3` | $\lambda$, TV strength |
+    | `objectTVregStepSize` | `1e-3` | $w$, TV strength |
     | `objectTVfreq` | `5` | Use the TV update in every 5th iteration |
 
 ??? param "`objectContrastSwitch` = `False`: dim the object outside the scanned area"

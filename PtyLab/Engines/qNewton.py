@@ -35,13 +35,13 @@ class qNewton(BaseEngine):
     For the object update, the current implementation uses a factor of the form
 
     $$
-    \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\lambda_O}
+    \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\epsilon_O}
     $$
 
     while the probe update uses the corresponding object-dependent expression,
 
     $$
-    \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\lambda_P}
+    \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\epsilon_P}
     $$
 
     where `regObject` and `regProbe` provide the regularization terms.
@@ -174,10 +174,10 @@ class qNewton(BaseEngine):
         The update is weighted by the current probe according to
 
         $$
-        \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\lambda_O}
+        \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\epsilon_O}
         $$
 
-        where `regObject` provides the regularization term $\lambda_O$.
+        where `regObject` provides the regularization term $\epsilon_O$.
 
         Args:
             objectPatch (np.ndarray):
@@ -210,10 +210,10 @@ class qNewton(BaseEngine):
         The update is weighted by the current object patch according to
 
         $$
-        \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\lambda_P}
+        \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\epsilon_P}
         $$
 
-        where `regProbe` provides the regularization term $\lambda_P$.
+        where `regProbe` provides the regularization term $\epsilon_P$.
 
         Args:
             objectPatch (np.ndarray):

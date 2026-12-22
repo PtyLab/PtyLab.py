@@ -467,10 +467,10 @@ class mqNewton(BaseEngine):
         The update is weighted by the current probe according to
 
         $$
-        \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\lambda_O}
+        \frac{|P|}{P_{\max}}\frac{P^*}{|P|^2+\epsilon_O}
         $$
 
-        where `regObject` provides the regularization term $\lambda_O$.
+        where `regObject` provides the regularization term $\epsilon_O$.
 
         This local qNewton-style update is applied before the additional momentum
         correction performed by `objectMomentumUpdate()`.
@@ -505,10 +505,10 @@ class mqNewton(BaseEngine):
         The update is weighted by the current object patch according to
 
         $$
-        \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\lambda_P}
+        \frac{|O|}{O_{\max}}\frac{O^*}{|O|^2+\epsilon_P}
         $$
 
-        where `regProbe` provides the regularization term $\lambda_P$.
+        where `regProbe` provides the regularization term $\epsilon_P$.
 
         This local qNewton-style update is applied before the additional momentum
         correction performed by `probeMomentumUpdate()`.
