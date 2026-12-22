@@ -238,7 +238,21 @@ engine.regularizers = [TV(weight=0.1)]
 | `L1` | few pixels that are not zero | isolated features on a dark background |
 | `Smoothness` | slow changes | soft samples without sharp edges |
 
-**How strong?** `weight` is the only number to set: higher means a stronger preference. The right value depends on your data, so try a few that are far apart, each from the same start:
+**What `weight` does.** It is the regularization strength $w$. The engine looks for the object $O$ that minimizes the sum of two terms, here for `TV`:
+
+$$
+\min_O \; \underbrace{f(O)}_{\text{fit to the data}} + \; w \cdot \underbrace{\frac{1}{N}\sum_{\mathbf{r}} \lvert\nabla O_{\mathbf{r}}\rvert}_{\text{average jump between neighbouring pixels}}
+$$
+
+$f$ is the loss, $\nabla O_{\mathbf{r}}$ the jump at pixel $\mathbf{r}$ and $N$ the number of pixels. So $w$ sets how much a jump costs compared with a worse fit to the data:
+
+- $w = 0$: only the data count, and the noise stays.
+- Larger $w$: jumps cost more, and the object gets smoother.
+- Very large $w$: the data hardly count, and the object becomes flat.
+
+`L1` and `Smoothness` work the same way with another average: $\lvert O\rvert$ for `L1`, the squared jumps for `Smoothness`.
+
+**How strong?** The right value depends on your data, so try a few that are far apart, each from the same start:
 
 ```python
 start_object, start_probe = reconstruction.object.copy(), reconstruction.probe.copy()
@@ -261,9 +275,9 @@ Then compare the objects:
 
 If all three look too weak or too strong, go on in steps of 10. Repeat this when the photon count, the object size or the loss changes a lot.
 
-??? note "Formulas"
+??? note "Exact formulas"
 
-    The penalty is added to the loss. $w$ is `weight`, $\langle\cdot\rangle$ the mean over the pixels, and $\Delta_y O$ and $\Delta_x O$ are the differences between neighbouring pixels:
+    $\langle\cdot\rangle$ is the mean over the pixels; $\Delta_y O$ and $\Delta_x O$ are the differences between neighbouring pixels:
 
     | Regularizer | Penalty |
     |---|---|
