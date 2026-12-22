@@ -28,10 +28,7 @@ from PtyLab.Engines.GradientEngine import (  # noqa: E402
     ProbeCentering,
     Regularizer,
     Smoothness,
-    amplitude_loss,
     blind_recipe,
-    intensity_loss,
-    mixed_poisson_gaussian_loss,
     object_smoothness,
     object_tv,
     poisson_loss,
@@ -182,17 +179,17 @@ def test_two_proximal_regularizers_need_two_parameters(proximal):
     assert proximal.model.probe.field.abs().max() <= 1 + 1e-6
 
 
-@pytest.mark.parametrize("name", ["weight", "priorWeight"])
 @pytest.mark.parametrize("value", [-1.0, np.inf, np.nan, True])
-def test_bad_weights_are_refused(name, value):
-    with pytest.raises(ValueError, match=name):
-        TV(**{name: value})
+def test_bad_weights_are_refused(value):
+    with pytest.raises(ValueError, match="weight must be"):
+        TV(value)
 
 
-def test_weight_and_priorWeight_exclude_each_other():
-    with pytest.raises(ValueError, match="either weight or priorWeight"):
-        TV(1e-3, priorWeight=10)
-    assert TV().weight == TV(None).weight == 1e-4
+def test_a_class_can_set_its_own_default_weight():
+    class Strong(TV):
+        weight = 0.5
+
+    assert (TV().weight, Strong().weight, Strong(2).weight) == (1e-4, 0.5, 2.0)
 
 
 def test_proximal_is_no_optimizer(proximal):
@@ -649,94 +646,6 @@ def test_other_errors_are_not_called_divergence(proximal):
 
     proximal.constraints = [broken]
     with pytest.raises(ValueError, match="a bug in a constraint"):
-        proximal.reconstruct()
-
-
-def _sum_of_terms(name, obj):
-    """The penalty without its weight, as a sum: what priorWeight multiplies."""
-    dy, dx = obj.diff(dim=-2), obj.diff(dim=-1)
-    if name == "TV":
-        squares = dy[..., :, :-1].abs() ** 2 + dx[..., :-1, :].abs() ** 2
-        return squares.sqrt().sum()
-    if name == "L1":
-        return obj.abs().sum()
-    return (dy.abs() ** 2).sum() + (dx.abs() ** 2).sum()
-
-
-@pytest.mark.parametrize("photons", [1e3, 1e5])
-@pytest.mark.parametrize("side", [3, 5])
-@pytest.mark.parametrize("make", [TV, L1, Smoothness])
-def test_one_priorWeight_means_the_same_at_every_dose_and_object_size(
-    make, photons, side
-):
-    strength = 50.0
-    engine = _scan(side=side, photons=photons)
-    engine.lossFunction = poisson_loss
-    engine.regularizers = [make(priorWeight=strength)]
-    engine.prepareReconstruction()
-    with torch.no_grad():
-        predicted = engine.forward(torch.arange(side**2)).double()
-        measured = engine.measuredIntensities.double()
-        nll = (predicted - measured * predicted.log()).sum()
-        penalty = _sum_of_terms(make.__name__, engine.model.object)
-    objective = engine.runIteration(0) * engine.totalPower.item()  # kappa = 1
-    # The penalty must be visible above the tolerance.
-    assert strength * penalty > 1e-4 * abs(nll)
-    assert objective == pytest.approx((nll + strength * penalty).item(), rel=1e-6)
-
-
-def _weight_of_unit_priorWeight(loss, power):
-    """The weight L1(priorWeight=1) gets for this loss, with 7 pixels."""
-    penalty = L1(priorWeight=1.0)
-    model = SimpleNamespace(object=torch.ones(7))
-    penalty.prepare(SimpleNamespace(lossFunction=loss, totalPower=power, model=model))
-    return penalty.weight
-
-
-@pytest.mark.parametrize(
-    "loss, kappa",
-    [
-        (amplitude_loss, 2.0),
-        (partial(amplitude_loss, anscombe_offset_switch=True), 2.0),
-        (partial(amplitude_loss, anscombe_offset_switch=True, gain=4.0), 0.5),
-        (poisson_loss, 1.0),
-        (partial(poisson_loss, gain=4.0, read_out_sigma=3.0), 1.0),
-        (partial(mixed_poisson_gaussian_loss, gain=4.0, read_out_sigma=3.0), 1.0),
-    ],
-)
-def test_kappa_gives_the_log_likelihood_curvature(loss, kappa):
-    # At I = y the second derivative of the NLL in I is 1 / var(y), var = g I + s^2.
-    options = getattr(loss, "keywords", {})
-    gain, sigma = options.get("gain", 1.0), options.get("read_out_sigma", 0.0)
-    y = torch.tensor(1e6, dtype=torch.float64)  # photons >> 1: Gaussian limit
-    power = torch.tensor(123.0, dtype=torch.float64)
-    curvature = torch.autograd.functional.hessian(lambda i: loss(i, y, power), y)
-    assert _weight_of_unit_priorWeight(loss, power) == pytest.approx(
-        7 / (kappa * 123.0)
-    )
-    assert (kappa * power * curvature).item() == pytest.approx(
-        1 / (gain * y.item() + sigma**2), rel=1e-4
-    )
-
-
-def test_priorWeight_follows_the_loss_of_each_phase(proximal):
-    weights = []
-
-    class Recording(L1):
-        def prepare(self, engine):
-            super().prepare(engine)
-            weights.append(self.weight)
-
-    proximal.regularizers = [Recording(priorWeight=1.0)]
-    losses = (amplitude_loss, poisson_loss)  # kappa 2, then 1
-    proximal.reconstruct(phases=[Phase(1, lossFunction=loss) for loss in losses])
-    assert weights[1] == pytest.approx(2 * weights[0])
-
-
-def test_priorWeight_needs_a_loss_with_a_known_likelihood(proximal):
-    proximal.lossFunction = intensity_loss
-    proximal.regularizers = [TV(priorWeight=1.0)]
-    with pytest.raises(ValueError, match="intensity_loss is not. Use weight"):
         proximal.reconstruct()
 
 

@@ -229,7 +229,7 @@ Many objects fit noisy data almost equally well. A regularizer picks among them 
 ```python
 from PtyLab.Engines.GradientEngine import TV
 
-engine.regularizers = [TV(priorWeight=10)]  # example value, see "How strong?"
+engine.regularizers = [TV(weight=0.1)]
 ```
 
 | Regularizer | Prefers | Good for |
@@ -238,17 +238,17 @@ engine.regularizers = [TV(priorWeight=10)]  # example value, see "How strong?"
 | `L1` | few pixels that are not zero | isolated features on a dark background |
 | `Smoothness` | slow changes | soft samples without sharp edges |
 
-**How strong?** No single value of `priorWeight` fits every sample, so try a few that are far apart, each from the same start:
+**How strong?** `weight` is the only number to set: higher means a stronger preference. The right value depends on your data, so try a few that are far apart, each from the same start:
 
 ```python
 start_object, start_probe = reconstruction.object.copy(), reconstruction.probe.copy()
 results = {}
-for priorWeight in (1, 10, 100):
+for weight in (0.01, 0.1, 1):
     reconstruction.object, reconstruction.probe = start_object.copy(), start_probe.copy()
     engine.reset()
-    engine.regularizers = [TV(priorWeight=priorWeight)]
+    engine.regularizers = [TV(weight=weight)]
     engine.reconstruct()
-    results[priorWeight] = reconstruction.object.copy()
+    results[weight] = reconstruction.object.copy()
 ```
 
 Then compare the objects:
@@ -259,25 +259,17 @@ Then compare the objects:
 | less noise, and the finest details are still there | keep it, or try 3 times more and 3 times less |
 | flat patches, or fine details are gone | go down |
 
-If all three look too weak or too strong, go on in steps of 10. For a similar sample, the value you found is a good first try even if the dose or the scan size is different.
+If all three look too weak or too strong, go on in steps of 10. Repeat this when the photon count, the object size or the loss changes a lot.
 
-??? note "Formulas, and `weight` for other losses"
+??? note "Formulas"
 
-    `priorWeight` is $w_\mathrm{prior}$ in
+    The penalty is added to the loss. $w$ is `weight`, $\langle\cdot\rangle$ the mean over the pixels, and $\Delta_y O$ and $\Delta_x O$ are the differences between neighbouring pixels:
 
-    $$
-    \mathrm{NLL} + w_\mathrm{prior} \sum_{n=1}^{N} \rho_n,
-    $$
-
-    with the negative log-likelihood NLL of the data and one term $\rho_n$ per pixel. $\Delta_y O$ and $\Delta_x O$ are the differences between neighbouring pixels:
-
-    | Regularizer | $\rho$ |
+    | Regularizer | Penalty |
     |---|---|
-    | `TV` | $\sqrt{\lvert\Delta_y O\rvert^2 + \lvert\Delta_x O\rvert^2}$ |
-    | `L1` | $\lvert O\rvert$ |
-    | `Smoothness` | $\lvert\Delta_y O\rvert^2 + \lvert\Delta_x O\rvert^2$ |
-
-    This needs a loss with a known likelihood: `amplitude_loss`, `poisson_loss` or `mixed_poisson_gaussian_loss`. For `intensity_loss` or your own loss, use `weight` instead, for example `TV(weight=1e-3)`. It is relative to the engine's normalized loss, so tune it again when the data change.
+    | `TV` | $w\,\langle\sqrt{\lvert\Delta_y O\rvert^2 + \lvert\Delta_x O\rvert^2}\rangle$ |
+    | `L1` | $w\,\langle\lvert O\rvert\rangle$ |
+    | `Smoothness` | $w\,\langle\lvert\Delta_y O\rvert^2\rangle + w\,\langle\lvert\Delta_x O\rvert^2\rangle$ |
 
 ??? note "Good to know"
 
@@ -299,7 +291,7 @@ def ridge(model):
     return 1e-3 * model.object.abs().square().mean()
 
 
-engine.regularizers = [ridge, TV(priorWeight=10)]
+engine.regularizers = [ridge, TV(weight=0.1)]
 ```
 
 If it has kinks, is a hard limit or is a denoiser, there is no useful gradient. Then subclass `Regularizer` and write `prox`: it gets the object after each optimizer step and returns a nearby one that fits your preference better. For a hard limit, that is the closest allowed object:

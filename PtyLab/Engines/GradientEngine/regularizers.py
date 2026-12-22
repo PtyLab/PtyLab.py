@@ -15,38 +15,12 @@ Both work with every `engine.optimizerType`.
 import math
 import sys
 import warnings
-from functools import partial
 from numbers import Integral, Real
 from operator import attrgetter
 
 import torch
 
-from .losses import amplitude_loss, mixed_poisson_gaussian_loss, poisson_loss
 from .models import _PARAMETER_NAMES
-
-
-def _nll_scale(lossFunction):
-    r"""
-    Return $\kappa$ in $\mathrm{NLL} = \kappa\,P\cdot\mathcal{L} + \mathrm{const}$.
-
-    The Poisson losses are the negative log-likelihood (NLL) over the total
-    power $P$, for any gain. In `amplitude_loss`, $\sqrt{y}$ has the variance
-    $g/4$ with the detector gain $g$, so
-    $\mathrm{NLL} = \frac{1}{2}\sum\frac{4}{g}(\sqrt{I} - \sqrt{y})^2$ and
-    $\kappa = 2/g$. Without a gain option it counts as $g = 1$, data in photons.
-    """
-    options = {}
-    if isinstance(lossFunction, partial):
-        lossFunction, options = lossFunction.func, lossFunction.keywords
-    if lossFunction is amplitude_loss:
-        return 2 / options.get("gain", 1.0)
-    if lossFunction in (poisson_loss, mixed_poisson_gaussian_loss):
-        return 1.0
-    name = getattr(lossFunction, "__name__", repr(lossFunction))
-    raise ValueError(
-        f"priorWeight needs a loss with a known likelihood, which {name} is not. "
-        "Use weight instead."
-    )
 
 
 def _has_prox(penalty):
@@ -54,17 +28,6 @@ def _has_prox(penalty):
     return (
         isinstance(penalty, Regularizer) and type(penalty).prox is not Regularizer.prox
     )
-
-
-def _checked(name, value):
-    """Return `value` as a float, or raise if it is no nonnegative finite number."""
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, Real)
-        or not 0 <= value < math.inf
-    ):
-        raise ValueError(f"{name} must be a nonnegative finite number.")
-    return float(value)
 
 
 def _tv(image, weight, epsilon):
@@ -112,14 +75,9 @@ class Regularizer:
 
     Args:
         weight (float, optional):
-            Weight $w$ of the penalty as a mean, $R = w\,\langle\rho\rangle$, in
-            units of the loss. Its effect changes with the dose, the object size
-            and the loss. Defaults to 1e-4 if `priorWeight` is not given either.
-
-        priorWeight (float, optional):
-            Weight $w_\mathrm{prior}$ of the penalty relative to the negative
-            log-likelihood, instead of `weight`; it means the same at every dose,
-            object size and loss (see Notes).
+            Strength $w$ of the penalty, relative to the loss $f$: higher means
+            a stronger preference. A good value depends on the data and the
+            loss, so try a few that differ by factors of 10. Defaults to 1e-4.
 
         parameter (str, optional):
             Penalized parameter, by its name in `engine.parameters`. For
@@ -133,29 +91,7 @@ class Regularizer:
 
     Raises:
         ValueError:
-            If both `weight` and `priorWeight` are given, or one is not a nonnegative
-            finite number.
-
-    Notes:
-        With the negative log-likelihood NLL and the $N$ terms $\rho_n$ of the
-        penalty, for example $\rho_n = |\nabla O|_n$ for `TV`, `priorWeight` sets the
-        objective
-
-        $$
-        \mathrm{NLL} + w_\mathrm{prior} \sum_{n=1}^{N} \rho_n,
-        \qquad \mathrm{NLL} = \kappa\,P\cdot f + \mathrm{const},
-        $$
-
-        with the total measured power $P$. Dividing by $\kappa P$ gives the
-        weight, which `prepare` sets before every run and phase:
-
-        $$
-        w = \frac{w_\mathrm{prior}\,N}{\kappa\,P} .
-        $$
-
-        $\kappa$ is 1 for `poisson_loss` and `mixed_poisson_gaussian_loss`, and
-        $2/g$ for `amplitude_loss` with the detector gain $g$. For other losses
-        it is not known, and only `weight` can be used.
+            If `weight` is not a nonnegative finite number.
 
     Examples:
         ```python
@@ -178,18 +114,19 @@ class Regularizer:
     """
 
     # Class-level defaults, so a subclass may skip this constructor.
-    weight: float | None = 1e-4  # None: set from priorWeight by prepare
-    priorWeight: float | None = None
+    weight = 1e-4
     parameter = "object"
     passes = 5
 
-    def __init__(self, weight=None, *, priorWeight=None, parameter=None):
-        if weight is not None and priorWeight is not None:
-            raise ValueError("Give either weight or priorWeight, not both.")
-        if priorWeight is not None:
-            self.priorWeight, self.weight = _checked("priorWeight", priorWeight), None
-        elif weight is not None:
-            self.weight = _checked("weight", weight)
+    def __init__(self, weight=None, *, parameter=None):
+        if weight is not None:  # else the default of the class
+            if (
+                isinstance(weight, bool)
+                or not isinstance(weight, Real)
+                or not 0 <= weight < math.inf
+            ):
+                raise ValueError("weight must be a nonnegative finite number.")
+            self.weight = float(weight)
         if parameter is not None:
             self.parameter = parameter
 
@@ -226,20 +163,6 @@ class Regularizer:
                 The tensor that `parameter` names.
         """
         return attrgetter(_PARAMETER_NAMES.get(self.parameter, self.parameter))(model)
-
-    def terms(self, value):
-        """
-        Return the number of terms $N$ in the mean of the penalty, for `priorWeight`.
-
-        Args:
-            value (torch.Tensor):
-                Penalized parameter.
-
-        Returns:
-            int:
-                Number of elements of `value`, unless a subclass overrides it.
-        """
-        return value.numel()
 
     def prox(self, value, step):
         r"""
@@ -316,21 +239,12 @@ class Regularizer:
         Get what the penalty needs from the engine; called before every run and phase.
 
         The data, `engine.totalPower` and the model are ready then, the
-        optimizer is not. Here it turns `priorWeight` into `weight`, so call
-        `super().prepare(engine)` in a subclass that supports `priorWeight`.
+        optimizer is not. Does nothing unless a subclass overrides it.
 
         Args:
             engine (GradientEngine):
                 Engine that is about to run.
-
-        Raises:
-            ValueError:
-                If `priorWeight` is used with a loss whose likelihood is not known.
         """
-        if self.priorWeight is not None:
-            terms = self.terms(self.target(engine.model))
-            unit = _nll_scale(engine.lossFunction) * float(engine.totalPower)
-            self.weight = self.priorWeight * terms / unit  # w = w_prior N / (kappa P)
 
 
 class Smoothness(Regularizer):
@@ -347,7 +261,7 @@ class Smoothness(Regularizer):
     included. `TV` keeps edges sharper.
 
     Args:
-        weight, priorWeight, parameter:
+        weight, parameter:
             See `Regularizer`.
 
     Examples:
@@ -360,9 +274,6 @@ class Smoothness(Regularizer):
 
     def __call__(self, model):
         return _smoothness(self.target(model), self.weight)
-
-    def terms(self, value):
-        return value[..., 1:, :].numel()  # pairs along y, as many as along x
 
 
 class L1(Regularizer):
@@ -390,7 +301,7 @@ class L1(Regularizer):
     Pixels weaker than $\tau_{\mathbf{r}}$ become exactly zero.
 
     Args:
-        weight, priorWeight, parameter:
+        weight, parameter:
             See `Regularizer`.
 
     Examples:
@@ -436,7 +347,7 @@ class TV(Regularizer):
     starting from the solution of the previous one.
 
     Args:
-        weight, priorWeight, parameter:
+        weight, parameter:
             See `Regularizer`.
 
         iterations (int, optional):
@@ -456,12 +367,12 @@ class TV(Regularizer):
         ```python
         from PtyLab.Engines.GradientEngine import TV
 
-        engine.regularizers = [TV(priorWeight=10)]  # or TV(weight=1e-3)
+        engine.regularizers = [TV(weight=0.1)]
         ```
     """
 
-    def __init__(self, weight=None, iterations=20, *, priorWeight=None, parameter=None):
-        super().__init__(weight, priorWeight=priorWeight, parameter=parameter)
+    def __init__(self, weight=None, iterations=20, *, parameter=None):
+        super().__init__(weight, parameter=parameter)
         if (
             isinstance(iterations, bool)
             or not isinstance(iterations, Integral)
@@ -473,9 +384,6 @@ class TV(Regularizer):
 
     def __call__(self, model):
         return _tv(self.target(model), self.weight, epsilon=0)
-
-    def terms(self, value):
-        return value[..., 1:, 1:].numel()  # the last row and column have no jump
 
     @staticmethod
     def _differences(x):
@@ -496,8 +404,9 @@ class TV(Regularizer):
     def prox(self, value, step):
         if self.weight == 0:
             return value
-        # tau = w t / N: the smoothing strength of every pixel.
-        tau = self.weight * step / self.terms(value)
+        # tau = w t / N: the smoothing strength of every pixel, with the N terms of
+        # the mean in _tv (the last row and column have no jump).
+        tau = self.weight * step / value[..., 1:, 1:].numel()
         # Dual step per pixel. Row (y, x) of D diag(tau) D^T sums in modulus to at
         # most 4 tau(y, x) + 4 tau(neighbour), which bounds the curvature there.
         # Both differences share the rate, so projecting onto |p| <= 1 stays exact.
