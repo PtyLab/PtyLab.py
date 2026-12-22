@@ -229,7 +229,7 @@ Many objects fit noisy data almost equally well. A regularizer picks among them 
 ```python
 from PtyLab.Engines.GradientEngine import TV
 
-engine.regularizers = [TV(priorWeight=10)]
+engine.regularizers = [TV(priorWeight=10)]  # example value, see "How strong?"
 ```
 
 | Regularizer | Prefers | Good for |
@@ -238,9 +238,28 @@ engine.regularizers = [TV(priorWeight=10)]
 | `L1` | few pixels that are not zero | isolated features on a dark background |
 | `Smoothness` | slow changes | soft samples without sharp edges |
 
-**How strong?** `priorWeight` balances the preference against the data. Too low, and the noise stays. Too high, and fine detail goes: `TV` turns it into flat patches. For `TV`, start around 10 and change it in factors of 3.
+**How strong?** No single value of `priorWeight` fits every sample, so try a few that are far apart, each from the same start:
 
-You can keep the value when the dose, the object size or the loss changes. With more photons the data simply count for more, and the regularizer steps back by itself.
+```python
+start_object, start_probe = reconstruction.object.copy(), reconstruction.probe.copy()
+results = {}
+for priorWeight in (1, 10, 100):
+    reconstruction.object, reconstruction.probe = start_object.copy(), start_probe.copy()
+    engine.reset()
+    engine.regularizers = [TV(priorWeight=priorWeight)]
+    engine.reconstruct()
+    results[priorWeight] = reconstruction.object.copy()
+```
+
+Then compare the objects:
+
+| You see | Do |
+|---|---|
+| the same noise as without a regularizer | go up |
+| less noise, and the finest details are still there | keep it, or try 3 times more and 3 times less |
+| flat patches, or fine details are gone | go down |
+
+If all three look too weak or too strong, go on in steps of 10. For a similar sample, the value you found is a good first try even if the dose or the scan size is different.
 
 ??? note "Formulas, and `weight` for other losses"
 
