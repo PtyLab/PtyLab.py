@@ -160,9 +160,9 @@ class GradientEngine(BaseEngine):
             `"adam"`, or `"preconditioned"` for PIE-style gradient descent:
             each gradient is divided by the regularized curvature map from
             `model.gradient_preconditioners` before a plain step. Its learning
-            rates are dimensionless and limited by the loss: with object and
-            probe estimated, below 0.5 for the amplitude loss and below 0.25
-            for the Poisson losses. Initialized to `"adam"`.
+            rates are dimensionless; start with about 0.3 for the amplitude loss
+            and 0.1 for the Poisson losses, and halve them if the loss rises.
+            Initialized to `"adam"`.
 
         preconditionerAlpha (float):
             Regularization $\alpha$ of the preconditioner, see
