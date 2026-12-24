@@ -14,6 +14,7 @@ _SETTINGS = {
     "lossFunction": "lossFunction",
     "constraints": "constraints",
     "readoutSigma": "readoutSigma",
+    "regularizers": "regularizers",
 }
 
 
@@ -49,6 +50,9 @@ class Phase:
             Label of the phase in the history that `reconstruct` returns.
             Defaults to `""`.
 
+        regularizers (Sequence, optional):
+            Penalties on the model, as `engine.regularizers`.
+
     Examples:
         ```python
         from PtyLab.Engines.GradientEngine import Phase, ProbeCentering, poisson_loss
@@ -71,6 +75,7 @@ class Phase:
     constraints: Optional[Sequence[Callable]] = None
     readoutSigma: Optional[Any] = None
     name: str = ""
+    regularizers: Optional[Sequence[Callable]] = None
 
     def settings(self):
         """

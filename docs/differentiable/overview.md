@@ -13,7 +13,7 @@ flowchart LR
 
 ## Scope
 
-The forward model is conventional ptychography (CPM) with the `Fraunhofer`, `Fresnel`, `ASP` or `scaledASP` propagator. Besides a single probe, it supports [mixed states](#mixed-states) and [orthogonal probe relaxation](#orthogonal-probe-relaxation), and it can include a [detector background](#detector-background). Noise models enter as [losses](#losses), and [regularizers](#regularizers) and [constraints](#constraints) guide the joint optimization of the parameters of interest. As in the classic engines, object and probe keep the 6D array layout of `Reconstruction`, and the `Monitor` shows the live reconstruction.
+The forward model is conventional ptychography (CPM) with the `Fraunhofer`, `Fresnel`, `ASP` or `scaledASP` propagator. Besides a single probe, it supports [mixed states](#mixed-states) and [orthogonal probe relaxation](#orthogonal-probe-relaxation). It can refine the [scan positions and the distance](#scan-positions-and-distance), and it can include a [detector background](#detector-background). Noise models enter as [losses](#losses), and [regularizers](#regularizers) and [constraints](#constraints) guide the joint optimization of the parameters of interest. As in the classic engines, object and probe keep the 6D array layout of `Reconstruction`, and the `Monitor` shows the live reconstruction.
 
 !!! note "TBA"
     Work in progress. Multi-wavelength, multislice and FPM are not supported yet. Classic `Params` constraints do not apply here; use [`engine.constraints`](#constraints) and [`engine.regularizers`](#regularizers).
@@ -49,7 +49,7 @@ The engine runs on `"cuda"` if available, else on `"cpu"`; set `engine.device` t
 
 ## Selecting parameters
 
-`engine.parameters` maps model parameter names to optimizer options. Parameters that are not listed stay fixed. Besides `"object"` and `"probe"`, `"background"` can be estimated when `engine.background` is set.
+`engine.parameters` maps model parameter names to optimizer options. Parameters that are not listed stay fixed. Besides `"object"` and `"probe"`, you can estimate `"positions"` and `"distance"` (see [Scan positions and distance](#scan-positions-and-distance)), and `"background"` when `engine.background` is set.
 
 ```python
 engine.parameters = {
@@ -63,6 +63,44 @@ engine.parameters = {
 **Scale-free probe.** For `"probe"`, the optimizer updates $F = P / s$ instead of the probe $P$. Here $s = \sqrt{N_{\mathrm{frame}} / N_{\mathrm{pix}}}$ is the typical probe amplitude: the mean measured photons per frame $N_{\mathrm{frame}}$ spread evenly over the $N_{\mathrm{pix}}$ pixels of the probe window, rounded to a power of two so that $P = sF$ is exact in floating point. $F$ is then of order 1 for any dataset, so one learning rate works across photon counts. `reconstruction.probe`, `engine.snapshot()` and `model.probe(indices)` stay physical. A rate `lr` tuned for the physical probe becomes `lr / engine.model.probe.scale.item()`.
 
 Each `reconstruct()` starts a fresh optimizer from the current estimates. After editing `reconstruction.object` or `reconstruction.probe`, call `engine.reset()` so the model imports them.
+
+## Scan positions and distance
+
+The recorded scan positions and the sample-detector distance `zo` are never exact. Add `"positions"` or `"distance"` to the parameters to refine them together with object and probe. Do this in the second phase of `blind_recipe`, when object and probe already have a rough shape:
+
+```python
+from PtyLab.Engines.GradientEngine import blind_recipe
+
+phases = blind_recipe(1000)
+phases[1].parameters["positions"] = {"lr": 0.03}  # object pixels per step
+phases[1].parameters["distance"] = {"lr": 3e-4}  # fraction of zo per step
+engine.reconstruct(phases=phases)
+
+reconstruction.encoder_corrected  # refined positions in meters
+reconstruction.zo  # refined distance in meters
+```
+
+`experimentalData.encoder` keeps the recorded positions. The next `reconstruct()` starts from the refined values. To start over, call `reconstruction.reset_positioncorrection()` and set `reconstruction.zo`.
+
+| You see | Do |
+|---|---|
+| the loss still falls at the end | run longer; the distance often needs more than 1000 iterations |
+| positions jump around, or a poor image | get a better object and probe first, then refine in a later phase |
+| position errors of many pixels | correct them first, for example with the scan calibration; the refinement is meant for a few pixels |
+
+??? note "What the data can and cannot tell"
+
+    - **Common shift.** Moving all positions and the object together changes nothing, so the mean position stays fixed while the object is estimated.
+    - **Scale, rotation and shear** of the whole scan are only weakly fixed by the data. Expect small errors there even when every single position is accurate.
+    - **Featureless areas.** A frame over a flat part of the sample does not tell where it was taken.
+    - **Distance and pixel size.** For `Fraunhofer` and `Fresnel` the object pixel $\lambda z / (N\,\mathrm{d}x_d)$ follows the distance, so `reconstruction.dxp` changes with `zo`, and the distance is found mostly from the scale of the scan. If `"positions"` is estimated too, the step size of the encoder is trusted.
+    - **`ASP` and `scaledASP`** keep their pixel size. With a smooth illumination, a wrong distance can be hidden in a defocused object and probe.
+
+??? note "Good to know"
+
+    - Both need `optimizerType = "adam"` and take one step per iteration, also with `updatePerBatch`.
+    - Once either was estimated, the engine uses exact positions. Without them it rounds to whole pixels, like the classic engines. Sub-pixel positions need extra FFTs, so iterations take longer.
+    - They replace `params.positionCorrectionSwitch` and `params.TV_autofocus`, which this engine rejects.
 
 ## Mixed states
 
@@ -151,7 +189,18 @@ Memory: the stack and Adam's two moments take `3 × frames × npsm × Np² × 8`
 
 ## Optimizers
 
-`engine.optimizerType` is `"adam"` (default) or `"preconditioned"`. The preconditioned optimizer is a PIE-style gradient descent: each gradient is divided by a regularized curvature map (`preconditionerAlpha`, default 0.1) before a plain step. Its learning rates are dimensionless; about 0.3 suits the amplitude loss.
+`engine.optimizerType` is `"adam"` (default) or `"preconditioned"`. Both work with every [regularizer](#regularizers) and constraint.
+
+`"preconditioned"` is a PIE-style gradient descent: dimly lit pixels take larger steps, brightly lit ones smaller steps (`preconditionerAlpha`, default 0.1, limits the difference). The learning rates have no units and play the role of `betaObject` and `betaProbe` in the classic engines:
+
+```python
+engine.optimizerType = "preconditioned"
+engine.parameters = {"object": {"lr": 0.3}, "probe": {"lr": 0.3}}
+```
+
+0.3 is a good first try with `amplitude_loss`, 0.1 with the Poisson losses, which are steeper. How far you can go depends on the data. Watch the loss: if it rises, halve the rates.
+
+If the rates are far too high, the run stops with a `FloatingPointError`. Lower them, set a new start (for example `reconstruction.initializeObjectProbe()`) and call `engine.reset()`.
 
 ## Losses
 
@@ -213,21 +262,108 @@ engine.readoutSigma = dark.std(axis=0)  # one sigma per detector pixel
 
 ## Regularizers
 
-`engine.regularizers` is a list of functions that take the model and return a scalar penalty. They are added once per iteration.
+Many objects fit noisy data almost equally well. A regularizer picks among them by adding a preference, such as "flat areas with sharp edges":
 
 ```python
-from functools import partial
-from PtyLab.Engines.GradientEngine import object_smoothness
+from PtyLab.Engines.GradientEngine import TV
 
-engine.regularizers = [partial(object_smoothness, weight=1e-4)]
+engine.regularizers = [TV(weight=0.1)]
 ```
 
-| Regularizer | Penalty | Effect |
+| Regularizer | Prefers | Good for |
 |---|---|---|
-| `object_smoothness` | $w\,\langle\lvert\Delta_y O\rvert^2\rangle + w\,\langle\lvert\Delta_x O\rvert^2\rangle$ | L2 on the gradient. Smooths noise and edges alike. |
-| `object_tv` | $w\,\langle\sqrt{\lvert\Delta_y O\rvert^2 + \lvert\Delta_x O\rvert^2 + \epsilon}\rangle$ | Total variation (L1 on the gradient). Removes small noisy variations, keeps sharp edges. Replaces `params.objectTVregSwitch`. |
+| `TV` | flat areas with sharp edges | test patterns, layered or binary samples |
+| `L1` | few pixels that are not zero | isolated features on a dark background |
+| `Smoothness` | slow changes | soft samples without sharp edges |
 
-$\Delta_y O$, $\Delta_x O$: differences between neighbouring pixels. $\langle\cdot\rangle$: mean over pixels and modes. $w$: `weight` (default 1e-4). $\epsilon$: `epsilon` (default 1e-6), keeps the gradient finite where the object is flat. Losses are normalized by the total measured power, so a useful `weight` is usually 1e-4 to 1e-2.
+**What `weight` does.** It is the regularization strength $w$. The engine looks for the object $O$ that minimizes the sum of two terms, here for `TV`:
+
+$$
+\min_O \; \underbrace{f(O)}_{\text{fit to the data}} + \; w \cdot \underbrace{\frac{1}{N}\sum_{\mathbf{r}} \lvert\nabla O_{\mathbf{r}}\rvert}_{\text{average jump between neighbouring pixels}}
+$$
+
+$f$ is the loss, $\nabla O_{\mathbf{r}}$ the jump at pixel $\mathbf{r}$ and $N$ the number of pixels. So $w$ sets how much a jump costs compared with a worse fit to the data:
+
+- $w = 0$: only the data count, and the noise stays.
+- Larger $w$: jumps cost more, and the object gets smoother.
+- Very large $w$: the data hardly count, and the object becomes flat.
+
+`L1` and `Smoothness` work the same way with another average: $\lvert O\rvert$ for `L1`, the squared jumps for `Smoothness`.
+
+**How strong?** The right value depends on your data, so try a few that are far apart, each from the same start:
+
+```python
+start_object, start_probe = reconstruction.object.copy(), reconstruction.probe.copy()
+results = {}
+for weight in (0.01, 0.1, 1):
+    reconstruction.object, reconstruction.probe = start_object.copy(), start_probe.copy()
+    engine.reset()
+    engine.regularizers = [TV(weight=weight)]
+    engine.reconstruct()
+    results[weight] = reconstruction.object.copy()
+```
+
+Then compare the objects:
+
+| You see | Do |
+|---|---|
+| the same noise as without a regularizer | go up |
+| less noise, and the finest details are still there | keep it, or try 3 times more and 3 times less |
+| flat patches, or fine details are gone | go down |
+
+If all three look too weak or too strong, go on in steps of 10. Repeat this when the photon count, the object size or the loss changes a lot.
+
+??? note "Exact formulas"
+
+    $\langle\cdot\rangle$ is the mean over the pixels; $\Delta_y O$ and $\Delta_x O$ are the differences between neighbouring pixels:
+
+    | Regularizer | Penalty |
+    |---|---|
+    | `TV` | $w\,\langle\sqrt{\lvert\Delta_y O\rvert^2 + \lvert\Delta_x O\rvert^2}\rangle$ |
+    | `L1` | $w\,\langle\lvert O\rvert\rangle$ |
+    | `Smoothness` | $w\,\langle\lvert\Delta_y O\rvert^2\rangle + w\,\langle\lvert\Delta_x O\rvert^2\rangle$ |
+
+??? note "Good to know"
+
+    - `parameter="probe"` applies a regularizer to the probe instead of the object.
+    - Use either `TV` or `L1` on a parameter, not both. `Smoothness` can always be added.
+    - If the probe is estimated too, `TV` and `L1` can also be lowered by a darker object and a brighter probe. Check the object amplitude after long runs.
+    - To run the start of `blind_recipe` without regularizers, set `phases[0].regularizers = []`.
+    - `object_tv` and `object_smoothness` are deprecated. Use `TV(weight)` and `Smoothness(weight)` with the same weight; `TV` is exact, so its results differ slightly.
+
+### Your own regularizer
+
+If it is smooth, write a function of the model. PyTorch finds the gradient:
+
+```python
+from PtyLab.Engines.GradientEngine import TV
+
+
+def ridge(model):
+    return 1e-3 * model.object.abs().square().mean()
+
+
+engine.regularizers = [ridge, TV(weight=0.1)]
+```
+
+If it has kinks, is a hard limit or is a denoiser, there is no useful gradient. Then subclass `Regularizer` and write `prox`: it gets the object after each optimizer step and returns a nearby one that fits your preference better. For a hard limit, that is the closest allowed object:
+
+```python
+from PtyLab.Engines.GradientEngine import Regularizer
+
+
+class UnitAmplitude(Regularizer):  # |O| <= 1
+    def __call__(self, model):
+        return 0.0  # the penalty, only reported
+
+    def prox(self, value, step):
+        return value / value.abs().clamp_min(1)
+
+
+engine.regularizers = [UnitAmplitude()]
+```
+
+The [`Regularizer` reference](../api/gradient-engine.md#PtyLab.Engines.GradientEngine.regularizers.Regularizer) has the exact definition of `prox` and the optional methods. For operations that are no preference about the object, such as centring the probe, use a constraint.
 
 ## Constraints
 
@@ -278,7 +414,7 @@ engine.reconstruct(
 )
 ```
 
-A `Phase` sets `parameters`, `optimizerType`, `lossFunction`, `constraints` and `readoutSigma`, with the names of the engine attributes. A field left at None uses the engine's own setting, not that of the previous phase. Afterwards `reconstruct` restores the engine's settings and returns one history per phase. As in the classic engines, every `reconstruct()` call appends its errors to `reconstruction.error`, so the monitor's iteration count keeps going over phases and calls. After a classic engine the history starts over, because the classic error metric is on another scale; the monitor's purity and `zo` traces start over with it.
+A `Phase` sets `parameters`, `optimizerType`, `lossFunction`, `constraints`, `regularizers` and `readoutSigma`, with the names of the engine attributes. A field left at None uses the engine's own setting, not that of the previous phase. Afterwards `reconstruct` restores the engine's settings and returns one history per phase. As in the classic engines, every `reconstruct()` call appends its errors to `reconstruction.error`, so the monitor's iteration count keeps going over phases and calls. After a classic engine the history starts over, because the classic error metric is on another scale; the monitor's purity and `zo` traces start over with it.
 
 `blind_recipe(iterations)` builds two phases for recovering object and probe from a flat start: 20 % of the iterations with the preconditioned optimizer on the amplitude loss, then Adam on the engine's loss.
 
@@ -343,9 +479,9 @@ Every detector-plane array uses the centered order of `fft2c`, as in the classic
 
 - **engine**: `GradientEngine`
 - **models**: `PtychographyModel`, `SharedProbe`, `OPRProbe`, `probe_scale`
-- **propagation**: `KernelPropagator`: fixed Fraunhofer, Fresnel, ASP and scaled-ASP kernels
+- **propagation**: `KernelPropagator`: Fraunhofer, Fresnel, ASP and scaled-ASP kernels
 - **losses**: `amplitude_loss`, `intensity_loss`, `poisson_loss`, `mixed_poisson_gaussian_loss`
-- **regularizers**: `object_smoothness`, `object_tv`
+- **regularizers**: `TV`, `L1`, `Smoothness`, `Regularizer`
 - **constraints**: `Constraint`, `ProbeCentering`, `ObjectAmplitudeClamp`, `AbsorbingObject`, `PhaseRampRemoval`, `ProbeModeOrthogonalization`, `ObjectStateOrthogonalization`, `AbsorbingProbeBoundary`, `OPRProjection`
 - **phases**: `Phase`, `blind_recipe`
 

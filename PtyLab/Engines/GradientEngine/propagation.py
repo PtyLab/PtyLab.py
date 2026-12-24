@@ -5,7 +5,7 @@ Propagation of a Torch field, independent of optimization and monitoring.
 import numpy as np
 import torch
 
-from PtyLab.Operators._propagation_kernels import quad_phase
+from PtyLab.Operators._propagation_kernels import centred_grid, quad_phase
 from PtyLab.Operators.Operators import aspw, scaledASP
 
 
@@ -81,10 +81,9 @@ class KernelPropagator:
         """
         Build the fixed geometry kernels once per run.
 
-        No optimizable fields enter NumPy here. Subclasses that learn the
-        geometry should instead build their kernels in Torch inside
-        `__call__()`, on each forward pass, so those kernels remain part of the
-        current autograd graph.
+        No optimizable fields enter NumPy here. A learned distance enters as
+        the `stretch` of `__call__` and `unshifted`, which rescales the phase
+        of these kernels in Torch, inside the current autograd graph.
 
         Args:
             reconstruction (Reconstruction):
@@ -111,7 +110,10 @@ class KernelPropagator:
         # Fraunhofer, Fresnel and scaledASP are built on the centered fft2c, so
         # their shifts can move to smaller tensors (see `unshifted`); ASP has none.
         self.centered = self.propagator != "asp"
-        self.propagationKernels = self.unshiftedKernels = ()
+        # With one FFT the object pixel is dxo = wavelength * z / (N * dxd), so it
+        # grows with the distance; ASP and scaledASP choose it freely.
+        self.pixelFollowsDistance = self.propagator in ("fraunhofer", "fresnel")
+        self.propagationKernels = self.unshiftedKernels = self._phases = ()
         if self.propagator == "fraunhofer":
             return
         if self.propagator in ("fresnel", "scaledasp") and r.zo == 0:
@@ -150,8 +152,49 @@ class KernelPropagator:
                 torch.fft.ifftshift(kernel, dim=(-2, -1))
                 for kernel in self.propagationKernels
             )
+        self._phases = tuple(
+            (torch.tensor(np.fft.ifftshift(phase), device=device), power)
+            for phase, power in self._distance_phases(r)
+        )
 
-    def __call__(self, exit_wave):
+    def _distance_phases(self, r):
+        r"""
+        Return the phase $\varphi$ of every kernel and the power $p$ of its distance dependence.
+
+        For a distance $z = a z_0$ the phase of a kernel is $a^p\varphi$, with
+        $\varphi$ its phase at $z_0$ (centered order, double precision).
+        """
+        x = centred_grid(r.Np, r.dxp)
+        r2 = x[:, None] ** 2 + x**2  # real-space radius^2, shape (Np, Np)
+        f = centred_grid(r.Np, 1 / (r.Np * r.dxp))
+        f2 = f[:, None] ** 2 + f**2  # frequency radius^2
+        wavelength, z = r.wavelength, r.zo
+        if self.propagator == "fresnel":
+            # pi r^2 / (wavelength z) with r = n dxp and dxp ~ z: grows as z.
+            return ((np.pi * r2 / (wavelength * z), 1),)
+        if self.propagator == "asp":
+            # k z sqrt(1 - (wavelength f)^2), without the global phase k z.
+            root = np.sqrt(np.clip(1 - wavelength**2 * f2, 0, None))
+            return ((2 * np.pi / wavelength * z * (root - 1), 1),)
+        # scaledASP with magnification m = dxd / dxo: Q1 ~ 1 / z and Q2 ~ z.
+        m = r.dxd / r.dxo
+        return (
+            (np.pi * (1 - m) * r2 / (wavelength * z), -1),
+            (-np.pi * wavelength * z * f2 / m, 1),
+        )
+
+    def _kernels(self, stretch, dtype):
+        """Return the kernels in unshifted order, at `stretch` times the distance."""
+        kernels = [kernel.to(dtype=dtype) for kernel in self.unshiftedKernels]
+        if stretch is None:
+            return kernels
+        # K(a z) = K(z) exp[i (a^p - 1) phi]. The band limits stay those of z.
+        return [
+            kernel * torch.exp(1j * (stretch.double() ** power - 1) * phase).to(dtype)
+            for kernel, (phase, power) in zip(kernels, self._phases)
+        ]
+
+    def __call__(self, exit_wave, stretch=None):
         r"""
         Propagate an exit wave $\psi$ to the detector.
 
@@ -173,10 +216,20 @@ class KernelPropagator:
             exit_wave (torch.Tensor):
                 Complex exit wave with spatial axes last, on the kernel device.
 
+            stretch (torch.Tensor, optional):
+                Factor $a$ on the propagation distance, $z = a\,z_o$, through
+                which gradients flow. The detector pixel stays fixed, so for
+                Fraunhofer and Fresnel the object pixel becomes
+                $a\,\mathrm{d}x_o$. If None, the distance is $z_o$.
+
         Returns:
             torch.Tensor:
                 Complex detector field with the shape of `exit_wave`.
         """
+        if stretch is not None:
+            # D{psi} = S K{S^-1 psi}, see `unshifted`.
+            field = torch.fft.ifftshift(exit_wave, dim=(-2, -1))
+            return torch.fft.fftshift(self.unshifted(field, stretch), dim=(-2, -1))
         kernels = [
             kernel.to(dtype=exit_wave.dtype) for kernel in self.propagationKernels
         ]
@@ -196,7 +249,7 @@ class KernelPropagator:
             return self.ifft2c(self.fft2c(exit_wave * source_phase) * transfer)
         raise NotImplementedError(f"Unsupported propagator: {self.propagator}")
 
-    def unshifted(self, exit_wave):
+    def unshifted(self, exit_wave, stretch=None):
         r"""
         Propagate an exit wave given in unshifted FFT order, without the centering shifts.
 
@@ -227,12 +280,15 @@ class KernelPropagator:
             exit_wave (torch.Tensor):
                 Complex exit wave $S^{-1}\psi$ with spatial axes last.
 
+            stretch (torch.Tensor, optional):
+                Factor on the propagation distance, as in `__call__`.
+
         Returns:
             torch.Tensor:
                 Detector field $S^{-1}\mathcal{D}\lbrace\psi\rbrace$ with the shape
                 of `exit_wave`.
         """
-        kernels = [kernel.to(dtype=exit_wave.dtype) for kernel in self.unshiftedKernels]
+        kernels = self._kernels(stretch, exit_wave.dtype)
         if self.propagator == "fraunhofer":
             return torch.fft.fft2(exit_wave, norm="ortho")
         if self.propagator == "fresnel":

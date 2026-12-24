@@ -2439,6 +2439,6 @@ class BaseEngine(object):
 
         updated_object = self.objectPatchUpdate(objectPatch, DELTA)
 
-        lam = self.params.objectTVregStepSize
+        step_size = self.params.objectTVregStepSize
 
-        return updated_object + lam * self.betaObject * TV_update
+        return updated_object + step_size * self.betaObject * TV_update
