@@ -83,6 +83,10 @@ class GradientEngine(BaseEngine):
     Omitted parameters remain fixed. `parameters = None` selects object and
     probe with `learningRateObject` and `learningRateProbe`.
 
+    The scan geometry is refined the same way, with `"positions"` and
+    `"distance"`. The results are `reconstruction.encoder_corrected` and
+    `reconstruction.zo`, from which the next run starts.
+
     The probe is optimized scale-free: the `"probe"` parameter (the model's
     `probe.field`) stores $F = P/s$, with $s$
     set from the measured photons per frame at every preparation and `reset()`
@@ -130,9 +134,14 @@ class GradientEngine(BaseEngine):
         parameters (Mapping or None):
             Estimated parameters and their optimizer options, as
             `{name: {"lr": rate}}`; parameters not listed stay fixed. Names are
-            `"object"`, `"probe"` (scale-free, the model's `probe.field`) and
+            `"object"`, `"probe"` (scale-free, the model's `probe.field`),
+            `"positions"` (the scan positions, `lr` in object pixels),
+            `"distance"` (`zo`, `lr` as a fraction of it) and
             `"background"` (when `background` is set); a custom model adds its
-            own `named_parameters()` names. None estimates object and probe
+            own `named_parameters()` names. `"positions"` and `"distance"` need
+            the `"adam"` optimizer and take one step per iteration, also with
+            `updatePerBatch`; from their first use on, the engine works with
+            exact instead of rounded scan positions. None estimates object and probe
             with `learningRateObject` and `learningRateProbe`. Initialized to
             None.
 
@@ -308,6 +317,10 @@ class GradientEngine(BaseEngine):
         self.constraints = []
         self.background = None
         self.readoutSigma = None
+        # Whether the geometry was ever estimated: positions are then not rounded.
+        self._exactPositions = False
+        # (zo, dxp, encoder_corrected) that the current estimates count from.
+        self._startGeometry = None
 
     @property
     def background(self):
@@ -376,7 +389,10 @@ class GradientEngine(BaseEngine):
         enabled = [name for name in self.unsupportedSettings if getattr(p, name, False)]
         if enabled:
             raise NotImplementedError(
-                "GradientEngine does not support: " + ", ".join(enabled)
+                "GradientEngine does not support: "
+                + ", ".join(enabled)
+                + '. To refine the scan positions or zo, add "positions" or '
+                '"distance" to engine.parameters.'
             )
         ignored = [name for name in self.ignoredSettings if getattr(p, name, False)]
         if ignored:
@@ -454,6 +470,50 @@ class GradientEngine(BaseEngine):
         self.model.to(self.device)
         self.model.set_positions(self.positions)
         self.model.set_propagation(self.propagation)
+        self._import_geometry()
+
+    def _import_geometry(self):
+        """Start `"positions"` and `"distance"` from the reconstruction's geometry."""
+        if not hasattr(self.model, "set_geometry"):
+            return  # a custom model with a geometry of its own
+        selected = {"position_offsets", "distance"} & set(self._selection())
+        if selected and self.optimizerType != "adam":
+            raise ValueError(
+                '"positions" and "distance" need optimizerType "adam"; estimate '
+                "them in a later Phase."
+            )
+        if "distance" in selected and not hasattr(
+            self.propagation, "pixelFollowsDistance"
+        ):
+            raise ValueError('"distance" needs the propagation of KernelPropagator.')
+        self._exactPositions = self._exactPositions or bool(selected)
+        if self._exactPositions:
+            r = self.reconstruction
+            encoder = np.array(r.encoder_corrected, dtype=np.float64)
+            self._startGeometry = (float(r.zo), float(r.dxp), encoder)
+            self.model.set_geometry(encoder / r.dxo)
+
+    def _geometry(self):
+        """Return the estimated `zo`, `dxp` and `encoder_corrected`, if there are any."""
+        if self._startGeometry is None or self.model.scan is None:
+            return {}
+        zo, dxp, encoder = self._startGeometry
+        offsets = self.model.position_offsets.detach().cpu().numpy()
+        stretch = 1 + self.model.distance.item()
+        follows = getattr(self.propagation, "pixelFollowsDistance", False)
+        # zo first: assigning it also sets dxp, which ASP and scaledASP keep.
+        return {
+            "zo": zo * stretch,
+            "dxp": dxp * stretch if follows else dxp,
+            "encoder_corrected": encoder + dxp * offsets,
+        }
+
+    def _geometry_parameters(self):
+        """Return the model's position offsets and distance, if they are estimated."""
+        if self._startGeometry is None:
+            return []
+        parameters = (self.model.position_offsets, self.model.distance)
+        return [parameter for parameter in parameters if parameter.requires_grad]
 
     def reset(self):
         """
@@ -561,7 +621,8 @@ class GradientEngine(BaseEngine):
                 the dominant component (`OPRProbe.shared_estimate`) and
                 `"probe_stack"` the frame probes in the classic `OPR` layout
                 `(nlambda, 1, npsm, 1, Np, Np, frames)`. A model background is
-                included as `"background"` in centered order.
+                included as `"background"` in centered order, and an estimated
+                geometry as `"encoder_corrected"`, `"zo"` and `"dxp"`.
 
         Examples:
             ```python
@@ -585,17 +646,19 @@ class GradientEngine(BaseEngine):
             state["probe_stack"] = physical.cpu().numpy()
         if getattr(self.model, "background", None) is not None:
             state["background"] = self.model.background.detach().cpu().numpy().copy()
-        return state
+        return {**state, **self._geometry()}
 
     def _sync_reconstruction(self, stack=False, probe=True):
         """
-        Publish detached object and probe snapshots for monitoring and saving.
+        Publish detached object, probe and geometry snapshots for monitoring and saving.
 
         With `probe=False` and an `OPRProbe`, only the object is published and
         `reconstruction.probe` keeps its last export: the shared estimate is a
         $J \times J$ eigendecomposition, 34-50 ms at 1600 frames against a
         7 ms iteration.
         """
+        for name, value in self._geometry().items():
+            setattr(self.reconstruction, name, value)
         if not probe and isinstance(self.model.probe, OPRProbe):
             self.reconstruction.object = self.model.object.detach().cpu().numpy().copy()
             return
@@ -652,7 +715,10 @@ class GradientEngine(BaseEngine):
         selection = self._selection()
         unknown = sorted(set(selection) - set(named))
         if unknown:
-            available = ", ".join(named)
+            # The geometry parameters exist only while they are estimated.
+            geometry = ("positions", "distance")
+            extra = geometry if hasattr(self.model, "set_geometry") else ()
+            available = ", ".join((*named, *extra))
             raise KeyError(
                 f"Unknown parameter name(s): {', '.join(unknown)}. Available: {available}."
             )
@@ -1148,6 +1214,7 @@ class GradientEngine(BaseEngine):
 
         With `updatePerBatch` every batch takes its own step, and each step
         carries the regularization penalty weighted by its share of the frames.
+        Positions and distance still take one step, with the last batch.
         `proximalStep` follows every step if a regularizer has a `prox`.
         Constraints and `afterStep` run last.
 
@@ -1168,8 +1235,13 @@ class GradientEngine(BaseEngine):
         batches = self.batchIndices(indices)
         steps = [[batch] for batch in batches] if self.updatePerBatch else [batches]
         measured_batches = self.measuredBatches(batches)
+        # Positions and distance step once per scan: a batch says nothing about the
+        # other frames' positions, but Adam would move them too.
+        geometry, summed = self._geometry_parameters(), []
         for step in steps:
             self.optimizer.zero_grad(set_to_none=True)
+            for parameter, gradient in zip(geometry, summed):
+                parameter.grad = gradient  # backward() adds this step's part
             for batch in step:
                 predicted = self.forward(batch)
                 measured = next(measured_batches)
@@ -1194,6 +1266,10 @@ class GradientEngine(BaseEngine):
                 for nonsmooth in self._nonsmooth():
                     total_loss += share * nonsmooth(self.model)
 
+            if step is not steps[-1]:
+                summed = [parameter.grad for parameter in geometry]
+                for parameter in geometry:
+                    parameter.grad = None  # the optimizer skips it
             divisors = {}
             if self.optimizerType == "preconditioned":
                 divisors = self.preconditionGradients(step_indices)
@@ -1204,6 +1280,8 @@ class GradientEngine(BaseEngine):
                 background = getattr(self.model, "background", None)
                 if background is not None and background.requires_grad:
                     background.clamp_(min=0)
+                if geometry and step is steps[-1]:
+                    self.model.constrain_geometry()
                 for constraint in self.constraints:
                     constraint(self, iteration)
                 self.afterStep(iteration)
@@ -1352,6 +1430,9 @@ class GradientEngine(BaseEngine):
     def _run_iterations(self):
         """Run `numIterations` with the current settings and a fresh optimizer."""
         self._check_retained_shapes()
+        # The next export must not bring back the last run's geometry if this run
+        # fails before it has read the current one.
+        self._startGeometry = None
         iteration = None  # stays None until the first iteration starts
         try:
             self.prepareReconstruction()

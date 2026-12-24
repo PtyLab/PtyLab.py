@@ -9,8 +9,9 @@ import numpy as np
 import torch
 
 # Public parameter names -> model parameter names. The probe parameter is
-# scale-free (probe.field = P / s); users select it as "probe".
-_PARAMETER_NAMES = {"probe": "probe.field"}
+# scale-free (probe.field = P / s); users select it as "probe". "positions"
+# estimates the offsets from the start positions.
+_PARAMETER_NAMES = {"probe": "probe.field", "positions": "position_offsets"}
 
 
 class SharedProbe(torch.nn.Module):
@@ -366,6 +367,39 @@ def squared_modulus(field):
     return torch.view_as_real(field).square().sum(dim=-1)
 
 
+def fourier_shift(field, shift):
+    r"""
+    Shift every frame of a field by its own, not necessarily whole, number of pixels.
+
+    $$
+    u(\mathbf{r} - \mathbf{f}) = \mathcal{F}^{-1}\left\lbrace \mathcal{F}\lbrace u\rbrace\, e^{-2\pi i\,\mathbf{q}\cdot\mathbf{f}}\right\rbrace
+    $$
+
+    Whole pixels give a cyclic roll. It is differentiable in `field` and `shift`.
+
+    Args:
+        field (torch.Tensor):
+            Complex field of shape `(batch or 1, ..., H, W)`.
+
+        shift (torch.Tensor):
+            Real `(rows, columns)` shifts $\mathbf{f}$ in pixels, shape `(batch, 2)`.
+
+    Returns:
+        torch.Tensor:
+            Shifted field of shape `(batch, ..., H, W)`.
+    """
+
+    def ramp(size, pixels):  # exp(-2 pi i q f), shape (batch, size)
+        q = torch.fft.fftfreq(size, dtype=torch.float64, device=field.device)
+        return torch.exp(-2j * math.pi * pixels.double()[:, None] * q).to(field.dtype)
+
+    height, width = field.shape[-2:]
+    ramps = ramp(height, shift[:, 0])[:, :, None] * ramp(width, shift[:, 1])[:, None]
+    # (batch, H, W) -> (batch, 1, ..., 1, H, W), one ramp for all states of a frame
+    ramps = ramps.view(len(shift), *[1] * (field.ndim - 3), height, width)
+    return torch.fft.ifft2(torch.fft.fft2(field) * ramps)
+
+
 def _one_frame_if_shared(probe):
     """Return one frame of the probe if all frames share it, else the probe.
 
@@ -414,6 +448,12 @@ class PtychographyModel(torch.nn.Module):
     order, like `forward`'s output. It is an ordinary parameter, so it stays fixed unless
     selected for estimation.
 
+    The scan geometry has two more parameters: `position_offsets` $\mathbf{d}_j$
+    (selected as `"positions"`), in object pixels, and `distance` $\zeta$, the
+    relative change of the propagation distance, $z = (1 + \zeta)\,z_o$. Both
+    are created by `set_geometry` and count from the geometry given there. See
+    `scan_positions` for how they move the patches.
+
     Args:
         object_field (array_like):
             Complex six-axis object.
@@ -450,6 +490,10 @@ class PtychographyModel(torch.nn.Module):
     # Registered buffers; patch_origins is filled in by set_positions.
     patch_offsets: torch.Tensor
     patch_origins: torch.Tensor
+    # None until set_geometry.
+    scan: Any
+    position_offsets: Any
+    distance: Any
 
     def __init__(self, object_field, probe, positions):
         super().__init__()
@@ -466,7 +510,11 @@ class PtychographyModel(torch.nn.Module):
         self.register_buffer("patch_offsets", offsets, persistent=False)
         self.register_buffer("positions", None, persistent=False)
         self.register_buffer("patch_origins", None, persistent=False)
+        self.register_buffer("scan", None, persistent=False)
         self.register_parameter("background", None)
+        # Created by set_geometry, when the geometry is estimated.
+        self.register_parameter("position_offsets", None)
+        self.register_parameter("distance", None)
         self.set_positions(positions)
         # Any callable mapping exit waves to detector fields; see set_propagation.
         self.propagation: Any = None
@@ -501,12 +549,13 @@ class PtychographyModel(torch.nn.Module):
 
     def set_positions(self, positions):
         """
-        Replace the integer patch origins without changing model parameters.
+        Use fixed, whole-pixel patch origins.
 
         Args:
             positions (array_like):
                 Patch origins of shape `(frames, 2)` in object pixels.
         """
+        self.scan = self.position_offsets = self.distance = None
         self.positions = torch.as_tensor(
             positions, dtype=torch.long, device=self.object.device
         )
@@ -514,6 +563,85 @@ class PtychographyModel(torch.nn.Module):
         self.patch_origins = (
             self.positions[:, 0] * self.object.shape[-1] + self.positions[:, 1]
         )
+
+    def set_geometry(self, scan):
+        r"""
+        Use exact, sub-pixel scan positions, with both geometry parameters at zero.
+
+        Args:
+            scan (array_like):
+                Scan positions $\mathbf{u}_j$ of shape `(frames, 2)`: the encoder
+                positions over the object pixel size, not rounded.
+        """
+        device = self.object.device
+        self.scan = torch.as_tensor(scan, dtype=torch.float64, device=device)
+        self.position_offsets = torch.nn.Parameter(
+            torch.zeros(len(self.scan), 2, device=device)
+        )
+        self.distance = torch.nn.Parameter(torch.zeros((), device=device))
+
+    @property
+    def _origin(self):
+        """Patch origin of the scan position 0, as in `calculate_pixel_positions`."""
+        return self.object.shape[-1] // 2 - self.probe.field.shape[-1] // 2
+
+    @property
+    def _pixel_stretch(self):
+        """Factor on the object pixel size due to the estimated distance."""
+        follows = getattr(self.propagation, "pixelFollowsDistance", False)
+        return 1 + self.distance.double() if follows else 1.0
+
+    def scan_positions(self):
+        r"""
+        Return the patch origins in object pixels, differentiable in the geometry.
+
+        $$
+        \mathbf{x}_j = \frac{\mathbf{u}_j + \mathbf{d}_j}{a} + \mathbf{c},
+        $$
+
+        with the start positions $\mathbf{u}_j$, the offsets $\mathbf{d}_j$ and
+        the origin $\mathbf{c}$ of the object grid. For Fraunhofer and Fresnel
+        the object pixel $\lambda z / (N\,\mathrm{d}x_d)$ grows with the
+        distance and $a = 1 + \zeta$; otherwise $a = 1$.
+
+        Returns:
+            torch.Tensor:
+                Positions of shape `(frames, 2)`; whole numbers if the geometry
+                has not been estimated.
+        """
+        if self.scan is None:
+            return self.positions.double()
+        moved = self.scan + self.position_offsets.double()
+        return moved / self._pixel_stretch + self._origin
+
+    def constrain_geometry(self):
+        r"""
+        Remove what the data cannot tell from the offsets, and stay on the object.
+
+        - If the object is estimated too, moving it with all positions changes
+          nothing: the mean offset is set to zero.
+        - If the distance is estimated and changes the object pixel, it already
+          scales the scan: the part of $\mathbf{d}_j$ along $\mathbf{u}_j$ is
+          removed, so the encoder's step size is trusted.
+
+        `GradientEngine` calls this after every step on the geometry.
+        """
+        if self.scan is None:
+            return
+        with torch.no_grad():
+            offsets = self.position_offsets
+            if offsets.requires_grad and self.object.requires_grad:
+                offsets -= offsets.mean(dim=0)
+            follows = getattr(self.propagation, "pixelFollowsDistance", False)
+            if offsets.requires_grad and self.distance.requires_grad and follows:
+                scan = self.scan - self.scan.mean(dim=0)
+                scale = (scan * offsets).sum() / scan.square().sum().clamp_min(1e-12)
+                offsets -= scale * scan
+            # A patch must round to an origin on the object, here and after export.
+            limit = self.object.shape[-1] - self.probe.field.shape[-1] + 0.49
+            positions = self.scan_positions()
+            excess = positions - positions.clamp(-0.49, limit)
+            offsets -= excess * self._pixel_stretch
 
     def set_propagation(self, propagation):
         """
@@ -590,7 +718,11 @@ class PtychographyModel(torch.nn.Module):
             torch.Tensor:
                 Flat indices of shape `(batch, Np, Np)`.
         """
-        return self.patch_origins[indices, None, None] + self.patch_offsets
+        origins = self.patch_origins
+        if self.scan is not None:
+            rows, columns = self.scan_positions().detach().round().long().unbind(-1)
+            origins = rows * self.object.shape[-1] + columns
+        return origins[indices, None, None] + self.patch_offsets
 
     def object_patches(self, indices):
         """
@@ -693,6 +825,52 @@ class PtychographyModel(torch.nn.Module):
             "probe.field": probe_map,
         }
 
+    def exit_waves(self, patches, probe, indices):
+        r"""
+        Return the exit waves $O(\mathbf{r} + \mathbf{x}_j)\,P(\mathbf{r})$ of a batch.
+
+        Whole-pixel positions need only the product. Otherwise, with
+        $\mathbf{x}_j = \mathbf{n}_j + \mathbf{f}_j$ and the patch cut at the
+        nearest pixel $\mathbf{n}_j$, the shift $T_{\mathbf{f}}$ of
+        `fourier_shift` moves the probe instead of the object,
+
+        $$
+        \psi_j = T_{-\mathbf{f}_j}\left\lbrace O(\mathbf{r} + \mathbf{n}_j)\; T_{\mathbf{f}_j}P\right\rbrace,
+        $$
+
+        since the probe falls off to zero in its window and an object patch
+        does not. The outer shift is left out for Fraunhofer, where it does not
+        change the intensity.
+
+        Args:
+            patches (torch.Tensor):
+                Object patches from `object_patches`.
+
+            probe (torch.Tensor):
+                Probe of the batch, or one frame of it if all are equal.
+
+            indices (torch.Tensor):
+                Frame indices of the batch.
+
+        Returns:
+            torch.Tensor:
+                Exit waves with all state axes, in the pixel order of the inputs.
+        """
+        if self.scan is None:
+            return patches * probe
+        positions = self.scan_positions()[indices]
+        fraction = positions - positions.detach().round()
+        waves = patches * fourier_shift(probe, fraction)
+        if getattr(self.propagation, "propagator", None) == "fraunhofer":
+            return waves
+        return fourier_shift(waves, -fraction)
+
+    def _propagate(self, propagation, waves):
+        """Apply `propagation`, at the estimated distance if there is one."""
+        if self.distance is not None and self.distance.requires_grad:
+            return propagation(waves, 1 + self.distance.double())
+        return propagation(waves)
+
     def detector_fields(self, indices):
         """
         Return the complex detector fields of a batch.
@@ -712,8 +890,8 @@ class PtychographyModel(torch.nn.Module):
         if self.propagation is None:
             raise RuntimeError("Set model propagation before forwarding data.")
         patches = self.object_patches(indices)
-        entrance_probe = self.probe(indices)
-        return self.propagation(patches * entrance_probe)
+        waves = self.exit_waves(patches, self.probe(indices), indices)
+        return self._propagate(self.propagation, waves)
 
     def forward(self, indices):
         r"""
@@ -747,7 +925,8 @@ class PtychographyModel(torch.nn.Module):
             patches = torch.fft.ifftshift(self.object_patches(indices), dim=(-2, -1))
             probe = _one_frame_if_shared(self.probe(indices))
             probe = torch.fft.ifftshift(probe, dim=(-2, -1))
-            fields = self.propagation.unshifted(patches * probe)
+            waves = self.exit_waves(patches, probe, indices)
+            fields = self._propagate(self.propagation.unshifted, waves)
             # |S u|^2 = S |u|^2: shift the mode-summed real intensity, (batch, Np, Np).
             intensity = squared_modulus(fields).sum(dim=(1, 2, 3, 4))
             intensity = torch.fft.fftshift(intensity, dim=(-2, -1))

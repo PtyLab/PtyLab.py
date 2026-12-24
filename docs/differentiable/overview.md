@@ -13,7 +13,7 @@ flowchart LR
 
 ## Scope
 
-The forward model is conventional ptychography (CPM) with the `Fraunhofer`, `Fresnel`, `ASP` or `scaledASP` propagator. Besides a single probe, it supports [mixed states](#mixed-states) and [orthogonal probe relaxation](#orthogonal-probe-relaxation), and it can include a [detector background](#detector-background). Noise models enter as [losses](#losses), and [regularizers](#regularizers) and [constraints](#constraints) guide the joint optimization of the parameters of interest. As in the classic engines, object and probe keep the 6D array layout of `Reconstruction`, and the `Monitor` shows the live reconstruction.
+The forward model is conventional ptychography (CPM) with the `Fraunhofer`, `Fresnel`, `ASP` or `scaledASP` propagator. Besides a single probe, it supports [mixed states](#mixed-states) and [orthogonal probe relaxation](#orthogonal-probe-relaxation). It can refine the [scan positions and the distance](#scan-positions-and-distance), and it can include a [detector background](#detector-background). Noise models enter as [losses](#losses), and [regularizers](#regularizers) and [constraints](#constraints) guide the joint optimization of the parameters of interest. As in the classic engines, object and probe keep the 6D array layout of `Reconstruction`, and the `Monitor` shows the live reconstruction.
 
 !!! note "TBA"
     Work in progress. Multi-wavelength, multislice and FPM are not supported yet. Classic `Params` constraints do not apply here; use [`engine.constraints`](#constraints) and [`engine.regularizers`](#regularizers).
@@ -49,7 +49,7 @@ The engine runs on `"cuda"` if available, else on `"cpu"`; set `engine.device` t
 
 ## Selecting parameters
 
-`engine.parameters` maps model parameter names to optimizer options. Parameters that are not listed stay fixed. Besides `"object"` and `"probe"`, `"background"` can be estimated when `engine.background` is set.
+`engine.parameters` maps model parameter names to optimizer options. Parameters that are not listed stay fixed. Besides `"object"` and `"probe"`, you can estimate `"positions"` and `"distance"` (see [Scan positions and distance](#scan-positions-and-distance)), and `"background"` when `engine.background` is set.
 
 ```python
 engine.parameters = {
@@ -63,6 +63,44 @@ engine.parameters = {
 **Scale-free probe.** For `"probe"`, the optimizer updates $F = P / s$ instead of the probe $P$. Here $s = \sqrt{N_{\mathrm{frame}} / N_{\mathrm{pix}}}$ is the typical probe amplitude: the mean measured photons per frame $N_{\mathrm{frame}}$ spread evenly over the $N_{\mathrm{pix}}$ pixels of the probe window, rounded to a power of two so that $P = sF$ is exact in floating point. $F$ is then of order 1 for any dataset, so one learning rate works across photon counts. `reconstruction.probe`, `engine.snapshot()` and `model.probe(indices)` stay physical. A rate `lr` tuned for the physical probe becomes `lr / engine.model.probe.scale.item()`.
 
 Each `reconstruct()` starts a fresh optimizer from the current estimates. After editing `reconstruction.object` or `reconstruction.probe`, call `engine.reset()` so the model imports them.
+
+## Scan positions and distance
+
+The recorded scan positions and the sample-detector distance `zo` are never exact. Add `"positions"` or `"distance"` to the parameters to refine them together with object and probe. Do this in the second phase of `blind_recipe`, when object and probe already have a rough shape:
+
+```python
+from PtyLab.Engines.GradientEngine import blind_recipe
+
+phases = blind_recipe(1000)
+phases[1].parameters["positions"] = {"lr": 0.03}  # object pixels per step
+phases[1].parameters["distance"] = {"lr": 3e-4}  # fraction of zo per step
+engine.reconstruct(phases=phases)
+
+reconstruction.encoder_corrected  # refined positions in meters
+reconstruction.zo  # refined distance in meters
+```
+
+`experimentalData.encoder` keeps the recorded positions. The next `reconstruct()` starts from the refined values. To start over, call `reconstruction.reset_positioncorrection()` and set `reconstruction.zo`.
+
+| You see | Do |
+|---|---|
+| the loss still falls at the end | run longer; the distance often needs more than 1000 iterations |
+| positions jump around, or a poor image | get a better object and probe first, then refine in a later phase |
+| position errors of many pixels | correct them first, for example with the scan calibration; the refinement is meant for a few pixels |
+
+??? note "What the data can and cannot tell"
+
+    - **Common shift.** Moving all positions and the object together changes nothing, so the mean position stays fixed while the object is estimated.
+    - **Scale, rotation and shear** of the whole scan are only weakly fixed by the data. Expect small errors there even when every single position is accurate.
+    - **Featureless areas.** A frame over a flat part of the sample does not tell where it was taken.
+    - **Distance and pixel size.** For `Fraunhofer` and `Fresnel` the object pixel $\lambda z / (N\,\mathrm{d}x_d)$ follows the distance, so `reconstruction.dxp` changes with `zo`, and the distance is found mostly from the scale of the scan. If `"positions"` is estimated too, the step size of the encoder is trusted.
+    - **`ASP` and `scaledASP`** keep their pixel size. With a smooth illumination, a wrong distance can be hidden in a defocused object and probe.
+
+??? note "Good to know"
+
+    - Both need `optimizerType = "adam"` and take one step per iteration, also with `updatePerBatch`.
+    - Once either was estimated, the engine uses exact positions. Without them it rounds to whole pixels, like the classic engines. Sub-pixel positions need extra FFTs, so iterations take longer.
+    - They replace `params.positionCorrectionSwitch` and `params.TV_autofocus`, which this engine rejects.
 
 ## Mixed states
 
@@ -441,7 +479,7 @@ Every detector-plane array uses the centered order of `fft2c`, as in the classic
 
 - **engine**: `GradientEngine`
 - **models**: `PtychographyModel`, `SharedProbe`, `OPRProbe`, `probe_scale`
-- **propagation**: `KernelPropagator`: fixed Fraunhofer, Fresnel, ASP and scaled-ASP kernels
+- **propagation**: `KernelPropagator`: Fraunhofer, Fresnel, ASP and scaled-ASP kernels
 - **losses**: `amplitude_loss`, `intensity_loss`, `poisson_loss`, `mixed_poisson_gaussian_loss`
 - **regularizers**: `TV`, `L1`, `Smoothness`, `Regularizer`
 - **constraints**: `Constraint`, `ProbeCentering`, `ObjectAmplitudeClamp`, `AbsorbingObject`, `PhaseRampRemoval`, `ProbeModeOrthogonalization`, `ObjectStateOrthogonalization`, `AbsorbingProbeBoundary`, `OPRProjection`
