@@ -47,6 +47,7 @@ class mqNewton(BaseEngine):
         should be validated against the original method or reference before
         further development.
     """
+
     def __init__(
         self,
         reconstruction: Reconstruction,
@@ -105,9 +106,9 @@ class mqNewton(BaseEngine):
         The update function is selected from `momentum`, `ADAM`, or `NADAM`
         according to `momentum_method` and stored in `momentum_engine`.
 
-        For the adaptive `"ADAM"` and `"NADAM"` variants, additional second-moment
-        buffers are initialized for both the object and probe momentum terms.
-        These buffers are stored in `objectMomentum_v` and `probeMomentum_v`.
+        Second-moment buffers are initialized for both the object and probe
+        momentum terms and stored in `objectMomentum_v` and `probeMomentum_v`.
+        The standard `"momentum"` method leaves these buffers unchanged.
 
         Raises:
             AttributeError:
@@ -117,14 +118,9 @@ class mqNewton(BaseEngine):
         self.momentum_engine = getattr(mqNewton, self.momentum_method)
         print("Momentum Engines implemented: momentum, ADAM, NADAM")
         print("Momentum mqNewton used: {}".format(self.momentum_method))
-        if self.momentum_method in ["ADAM", "NADAM"]:
-            # 2nd order momentum terms
-            self.reconstruction.objectMomentum_v = (
-                self.reconstruction.objectMomentum.copy()
-            )
-            self.reconstruction.probeMomentum_v = (
-                self.reconstruction.probeMomentum.copy()
-            )
+        # 2nd order momentum terms (unused by standard momentum)
+        self.reconstruction.objectMomentum_v = self.reconstruction.objectMomentum.copy()
+        self.reconstruction.probeMomentum_v = self.reconstruction.probeMomentum.copy()
 
     def reconstruct(self, experimentalData: ExperimentalData = None):
         """
